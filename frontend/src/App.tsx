@@ -1,5 +1,5 @@
 import { Button, Input, Select, Form, Menu, Table, Card, Steps, Timeline, Alert, Layout, Space, Modal as AntModal, Empty as AntEmpty } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { api, ApiError, type AgentEvent, type Hotspot, type Product, type ProductGroup, type User, type Workflow } from './api'
 import AdminPanel from './features/admin/AdminPanel'
 import ProductImages from './features/products/ProductImages'
@@ -32,6 +32,10 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
 }
 
+function isFeedItem(item: Hotspot) {
+  return item.content_type === 'article' || item.source_kind === 'manual'
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>('overview')
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
@@ -62,7 +66,15 @@ export default function App() {
 
   async function refreshHotspots() {
     try {
-      setHotspots(await api.hotspots())
+      const next = await api.hotspots(true)
+      // The full workspace refresh also includes older sources used by workflow titles.
+      startTransition(() => {
+        setHotspots(previous => {
+          const feed = previous.filter(isFeedItem)
+          if (feed.length === next.length && JSON.stringify(feed) === JSON.stringify(next)) return previous
+          return next.concat(previous.filter(item => !isFeedItem(item)))
+        })
+      })
       setError('')
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setUser(null)

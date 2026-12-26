@@ -26,8 +26,11 @@ def import_notes(notes: Annotated[list[NoteImport], Body(min_length=1, max_lengt
 
 
 @router.get("", response_model=list[HotspotRead])
-def list_hotspots(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return db.scalars(select(Hotspot).where(Hotspot.tenant_id == user.tenant_id).order_by(
+def list_hotspots(db: Session = Depends(get_db), user: User = Depends(current_user), feed_only: bool = False):
+    query = select(Hotspot).where(Hotspot.tenant_id == user.tenant_id)
+    if feed_only:
+        query = query.where((Hotspot.content_type == 'article') | (Hotspot.source_kind == 'manual'))
+    return db.scalars(query.order_by(
         Hotspot.collected_at.desc().nullslast(), Hotspot.published_at.desc().nullslast(),
         Hotspot.created_at.desc(), Hotspot.id)).all()
 

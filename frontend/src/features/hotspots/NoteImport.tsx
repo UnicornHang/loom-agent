@@ -33,7 +33,7 @@ export default function NoteImport({ onImported }: { onImported: () => Promise<v
   }
   return <>
     <Button type="primary" onClick={() => { setError(''); setOpen(true) }}>导入授权笔记</Button>
-    <Modal title="导入小红书图文" open={open} onCancel={() => setOpen(false)} closable={!busy} maskClosable={false}
+    <Modal title="导入小红书图文" open={open} onCancel={() => setOpen(false)} closable={!busy} mask={{ closable: false }}
       confirmLoading={busy} onOk={() => form.submit()} okText="导入笔记" cancelButtonProps={{ disabled: busy }}>
       <p>请仅导入有权使用的笔记。相同笔记链接会更新原记录，首张图片用作封面。</p>
       {error && <Alert type="error" title={error} />}

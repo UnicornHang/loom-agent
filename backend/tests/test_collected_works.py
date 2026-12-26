@@ -100,6 +100,20 @@ ARTICLE = """<div>第一段图文介绍，拍摄之前需要注意什么？</div
 <p>第二段，请根据场景选择不同的镜头。</p><img src="https://img.ithome.com/b.jpg">"""
 
 
+def test_feed_refresh_excludes_legacy_topics_but_keeps_workflow_lookup(store):
+    sessions, client, _ = store
+    with sessions() as db:
+        for title, kind, content, tenant in [
+            ('news', 'ithome_daily', 'article', 'demo'), ('note', 'manual', 'text', 'demo'),
+            ('legacy', 'weibo_hot', 'text', 'demo'), ('clip', 'bilibili_popular', 'video', 'demo'),
+            ('other', 'manual', 'article', 'other'),
+        ]:
+            db.add(Hotspot(tenant_id=tenant, title=title, source_kind=kind, content_type=content))
+        db.commit()
+    assert {r['title'] for r in client.get('/api/v1/hotspots?feed_only=true').json()} == {'news', 'note'}
+    assert {r['title'] for r in client.get('/api/v1/hotspots').json()} == {'news', 'note', 'legacy', 'clip'}
+
+
 def test_article_ingestion_detail_and_workflow_snapshot(store, daily_board):
     sessions, client, csrf = store
     with sessions() as db:

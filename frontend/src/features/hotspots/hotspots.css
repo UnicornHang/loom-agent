@@ -1,11 +1,99 @@
-.work-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 16px 0; color: #627085; font-size: 13px; }
+.shell .content:has(> .hotspot-feed) {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  padding-bottom: 0;
+}
+.shell .content:has(> .hotspot-feed) > .page-heading { flex: none; margin-bottom: 20px; }
+.hotspot-feed { flex: 1; min-height: 0; }
+.hotspot-feed > .ant-tabs, .hotspot-feed .ant-tabs-body { height: 100%; }
+.hotspot-feed .ant-tabs-body-holder { flex: 1; min-height: 0; }
+.hotspot-feed [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: clip;
+}
+.hotspot-list {
+  flex: 1;
+  min-height: 0;
+  background-color: #f5f7fb;
+  contain: layout paint;
+  will-change: scroll-position;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #a4b4cc transparent;
+  padding: 2px 10px 14px 2px;
+}
+.hotspot-list:focus-visible { outline-offset: -2px; }
+.hotspot-feed .hotspot-pagination {
+  flex: none;
+  padding: 12px 10px max(12px, env(safe-area-inset-bottom)) 0;
+  border-top: 1px solid #dfe6f0;
+}
+@media (max-width: 720px), (max-height: 650px) {
+  .shell .content:has(> .hotspot-feed) { padding-top: 14px; }
+  .shell .content:has(> .hotspot-feed) > .page-heading { gap: 10px; margin-bottom: 8px; }
+  .shell .content:has(> .hotspot-feed) .eyebrow { display: none; }
+  .shell .content:has(> .hotspot-feed) h1 { font-size: 23px; margin-bottom: 4px; }
+  .hotspot-list { padding-right: 4px; }
+  .hotspot-feed .hotspot-pagination { justify-content: center; padding: 6px 0 max(6px, env(safe-area-inset-bottom)); }
+}
+/* Keep the mobile navigation on one row so the panel has room to scroll. */
+@media (max-width: 720px) {
+  .shell:has(.hotspot-feed) .sidebar { padding: 10px 12px 4px; transition: none; }
+  .shell:has(.hotspot-feed) .brand { padding: 0 6px 6px; }
+  .shell:has(.hotspot-feed) .sidebar .ant-menu {
+    display: flex;
+    flex-wrap: nowrap;
+    height: 40px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .shell:has(.hotspot-feed) .sidebar .ant-menu-item {
+    flex: none;
+    height: 36px;
+    line-height: 36px;
+    margin: 2px 0;
+  }
+  .shell:has(.hotspot-feed) .topbar { height: 48px; }
+}
+@media (max-height: 540px), (max-width: 720px) and (max-height: 680px) {
+  .shell .content:has(> .hotspot-feed) .page-heading p { display: none; }
+}
+@media (max-width: 720px) and (max-height: 540px) {
+  .shell:has(.hotspot-feed) .brand { display: none; }
+  .shell .content:has(> .hotspot-feed) > .page-heading { flex-flow: row wrap; align-items: center; }
+}
+.work-toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 8px 0 14px; color: #627085; font-size: 13px; }
+@media (max-height: 540px) {
+  .work-toolbar { margin: 0 0 4px; }
+}
 .work-toolbar .ant-select { min-width: 118px; }
 .work-toolbar .ant-btn { margin-left: auto; }
 .hotspot-feed .hotspot-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
-.hotspot-feed .hotspot-card { padding: 0; overflow: hidden; }
-.hotspot-feed .hotspot-card .ant-card-body { display: flex; flex-direction: column; flex: 1; padding: 18px; min-width: 0; }
-.work-cover { margin: -18px -18px 16px; padding: 0; border: none; aspect-ratio: 16 / 9; background: #edf1f6; overflow: hidden; }
-.work-cover img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.hotspot-feed .hotspot-card { padding: 18px; overflow: hidden; line-height: 1.57; contain: layout paint; }
+.hotspot-feed .ant-tabs .ant-tabs-tab-btn { transition: none; }
+/* Paint selection with the active tab, without waiting for the sliding indicator's layout pass. */
+.hotspot-feed .ant-tabs-ink-bar { display: none; }
+.hotspot-feed .ant-tabs-tab-active { box-shadow: inset 0 -2px #506ba8; }
+.hotspot-feed [role="tabpanel"][aria-hidden="true"] { display: none; }
+/* Size the frame from the grid column only. A decoded image must not resize its flex item. */
+.work-cover {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  min-width: 0;
+  margin: -18px -18px 16px;
+  padding: 0;
+  border: none;
+  aspect-ratio: 16 / 9;
+  background: #edf1f6;
+  overflow: hidden;
+}
+.work-cover img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
 .work-cover:focus-visible { outline: 3px solid #476abc; outline-offset: -4px; }
 .work-unavailable { color: #627085; font-size: 13px; }
 .hotspot-feed .hotspot-card h3 { margin: 12px 0 6px; }
@@ -17,4 +105,5 @@
 .work-line { margin-bottom: 8px; }
 .work-time { margin-top: auto; padding-top: 8px; }
 .hotspot-feed .card-bottom { margin-top: 8px; flex-wrap: wrap; gap: 4px; }
-.hotspot-feed .card-bottom .ant-btn { padding: 0 4px; font-size: 13px; }
+.hotspot-feed .card-bottom :is(button, a) { padding: 0 4px; font-size: 13px; line-height: 32px; color: #4169a0; }
+.hotspot-feed .card-bottom :is(button, a):hover { text-decoration: underline; }

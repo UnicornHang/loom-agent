@@ -100,7 +100,7 @@ export const api = {
   updateProduct: (product: Product, data: { name: string; category: string; description: string; status: string }) => request<Product>(`/products/${product.id}`, { method: 'PUT', body: JSON.stringify({ ...data, expected_name: product.name, expected_category: product.category, expected_description: product.description, expected_status: product.status }) }),
   createProduct: (data: { sku: string; name: string; category: string; description: string; group_id: string }) => request<Product>('/products', { method: 'POST', body: JSON.stringify(data) }),
   assignProductGroup: (productId: string, group_id: string) => request<Product>(`/products/${productId}/group`, { method: 'PATCH', body: JSON.stringify({ group_id }) }),
-  hotspots: () => request<Hotspot[]>('/hotspots'),
+  hotspots: (feedOnly = false) => request<Hotspot[]>(feedOnly ? '/hotspots?feed_only=true' : '/hotspots'),
   hotspot: (id: string) => request<HotspotDetail>(`/hotspots/${id}`),
   importNotes: (notes: unknown[]) => request<{ inserted: number; updated: number }>('/hotspots/xiaohongshu/import', {
     method: 'POST', body: JSON.stringify(notes),

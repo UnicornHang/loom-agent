@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Empty, Modal, Pagination, Segmented, Select, Spin, Tabs } from 'antd'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefCallback } from 'react'
+import { Alert, Button, Empty, Modal, Pagination, Segmented, Select, Spin, Tabs } from 'antd'
 import { EditOutlined, ReadOutlined } from '@ant-design/icons'
 import ArticleReader, { articlePhotos } from './ArticleReader'
 import { api, type Hotspot, type HotspotDetail } from '../../api'
@@ -43,14 +43,56 @@ function facts(item: Hotspot, expanded = false) {
 
 function SourceLink({ item }: { item: Hotspot }) {
   return item.source_url && /^https?:\/\//i.test(item.source_url)
-    ? <Button type="link" href={item.source_url} target="_blank" rel="noopener noreferrer">查看来源</Button> : null
+    ? <a className="work-source-link" href={item.source_url} target="_blank" rel="noopener noreferrer">查看来源</a> : null
 }
 
-function Picture({ src, alt }: { src: string; alt: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed ? <span className="work-unavailable">图片暂不可用</span>
-    : <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+// One observer per panel. Native lazy loading alone can fetch the entire page in a nested scroller.
+function useCoverLoader() {
+  const observer = useRef<IntersectionObserver | null>(null)
+  return useCallback<RefCallback<HTMLImageElement>>(image => {
+    if (!image || image.hasAttribute('src')) return
+    if (!('IntersectionObserver' in window)) {
+      image.src = image.dataset.src!
+      return
+    }
+    observer.current ??= new IntersectionObserver((entries, loader) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const cover = entry.target as HTMLImageElement
+        loader.unobserve(cover)
+        cover.src = cover.dataset.src!
+      }
+    }, { root: image.closest('.hotspot-list'), rootMargin: '480px 0px' })
+    const loader = observer.current
+    loader.observe(image)
+    return () => loader.unobserve(image)
+  }, [])
 }
+
+// Only replace known public image transformations. Preserve signed URLs and unknown CDNs.
+function coverThumbnail(src: string) {
+  if (!URL.canParse(src)) return src
+  const url = new URL(src)
+  if (url.origin === 'https://img.ithome.com' && (!url.search || url.search === '?x-bce-process=image/format,f_auto')) {
+    url.search = 'x-bce-process=image/resize,m_fill,w_640,h_360/quality,q_78/format,f_webp'
+  } else if (url.origin === 'https://imgpai.thepaper.cn' && (!url.search || url.search === '?x-oss-process=image/resize,w_1024')) {
+    url.search = 'x-oss-process=image/resize,m_fill,w_640,h_360/quality,q_78/format,webp'
+  } else if (url.origin === 'https://s3.ifanr.com' && !url.search) {
+    url.search = 'imageView2/1/w/640/h/360/q/78/format/webp'
+  } else return src
+  return url.href
+}
+
+const Picture = memo(function Picture({ src, observe }: { src: string; observe?: RefCallback<HTMLImageElement> }) {
+  const [original, setOriginal] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (failed) return <span className="work-unavailable">图片暂不可用</span>
+  const url = original ? src : coverThumbnail(src)
+  const loader = original ? undefined : observe
+  return <img ref={loader} src={loader ? undefined : url} data-src={loader ? url : undefined}
+    alt="" width={640} height={360} loading={observe ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer"
+    onError={() => url !== src ? setOriginal(true) : setFailed(true)} />
+})
 
 function Detail({ id, close, busy, onCreate }: Actions & { id: string; close: () => void }) {
   const [item, setItem] = useState<HotspotDetail>()
@@ -85,20 +127,14 @@ function Detail({ id, close, busy, onCreate }: Actions & { id: string; close: ()
   </Modal>
 }
 
-export default function HotspotFeed({ hotspots, busy, onCreate, admin, onRefresh }: Actions & {
-  hotspots: Hotspot[]; admin: boolean; onRefresh: () => Promise<void>
-}) {
-  const [source, setSource] = useState('hot')
-  const [type, setType] = useState('all')
-  const [page, setPage] = useState(1)
-  const [detail, setDetail] = useState<string>()
+function groupHotspots(hotspots: Hotspot[]) {
   const articles = hotspots.filter(item => item.content_type === 'article' &&
     (item.source_kind === 'manual' || (item.source_metrics.image_count ?? 0) > 0))
   const manual = hotspots.filter(item => item.source_kind === 'manual')
   const hot = articles.filter(item => item.recent_hot).sort((a, b) =>
     (a.source_metrics.rank ?? Infinity) - (b.source_metrics.rank ?? Infinity) ||
     Date.parse(b.published_at!) - Date.parse(a.published_at!))
-  const tabs = [
+  return [
     { key: 'hot', label: '近期热门', items: hot },
     ...Object.entries(boards).map(([key, label]) => ({ key, label, items: hot.filter(item => group(item) === key) })),
     { key: 'history', label: '历史图文', items: articles.filter(item => !item.recent_hot &&
@@ -106,29 +142,54 @@ export default function HotspotFeed({ hotspots, busy, onCreate, admin, onRefresh
     { key: 'xiaohongshu_notes', label: '小红书', items: articles.filter(item => group(item) === 'xiaohongshu_notes') },
     { key: 'manual', label: '手动导入', items: manual },
   ]
-  const matching = tabs.find(tab => tab.key === source)?.items ?? []
-  const filtered = matching.filter(item => type === 'all' || kind(item) === type)
+}
+
+type FeedActions = Actions & { admin: boolean; onRefresh: () => Promise<void> }
+
+export default function HotspotFeed({ hotspots, busy, onCreate, admin, onRefresh }: FeedActions & { hotspots: Hotspot[] }) {
+  const [detail, setDetail] = useState<string>()
+  const groups = useMemo(() => groupHotspots(hotspots), [hotspots])
+  // Tabs lazily mounts each panel and keeps its current page. Switching only changes visibility.
+  const tabs = useMemo(() => groups.map(tab => ({
+    key: tab.key,
+    label: <span className="hotspot-tab-label">{tab.label}<span className="hotspot-tab-count">{tab.items.length}</span></span>,
+    children: <FeedPanel source={tab.key} matching={tab.items} admin={admin} busy={busy}
+      onCreate={onCreate} onRefresh={onRefresh} setDetail={setDetail} />,
+  })), [groups, admin, busy, onCreate, onRefresh])
+  return <section className="hotspot-feed" aria-label="按来源浏览热点">
+    <Tabs defaultActiveKey="hot" items={tabs} animated={false} destroyOnHidden={false} />
+    {detail && <Detail key={detail} id={detail} close={() => setDetail(undefined)} onCreate={onCreate} busy={busy} />}
+  </section>
+}
+
+function FeedPanel({ source, matching, busy, onCreate, admin, onRefresh, setDetail }: FeedActions & {
+  source: string; matching: Hotspot[]; setDetail: (id: string) => void
+}) {
+  const [type, setType] = useState('all')
+  const [page, setPage] = useState(1)
+  const list = useRef<HTMLDivElement>(null)
+  const observeCover = useCoverLoader()
+  const filtered = type === 'all' ? matching : matching.filter(item => kind(item) === type)
   const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)))
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize)
   const notes = source === 'xiaohongshu_notes'
-  return <section className="hotspot-feed" aria-label="按来源浏览热点">
-    <Tabs activeKey={source} onChange={key => { setSource(key); setType('all'); setPage(1) }} items={tabs.map(tab => ({
-      key: tab.key,
-      label: <span className="hotspot-tab-label">{tab.label}<span className="hotspot-tab-count">{tab.items.length}</span></span>,
-    }))} />
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [current, type])
+  return <>
     <div className="work-toolbar">
       {source === 'manual' && <Select aria-label="内容类型" value={type} onChange={value => { setType(value); setPage(1) }}
         options={[{ value: 'all', label: '全部类型' }, ...Array.from(new Set(matching.map(kind)), value => ({ value, label: value }))]} />}
       <span>共 {filtered.length} 条</span>
       {admin && notes && <NoteImport onImported={async () => { setType('all'); setPage(1); await onRefresh() }} />}
     </div>
-    {visible.length ? <>
-      <div className="hotspot-grid">{visible.map(item => {
+    <div className="hotspot-list" ref={list} role="region" aria-label="图文列表" tabIndex={0}>
+      {visible.length ? <div className="hotspot-grid">{visible.map((item, index) => {
         const label = sources[group(item)] || group(item)
         const imported = item.source_kind === 'xiaohongshu_notes'
-        return <Card className="hotspot-card" key={item.id}>
+        return <article className="hotspot-card" key={item.id}>
           {item.cover_url && <button className="work-cover" aria-label={'查看详情 ' + item.title} onClick={() => setDetail(item.id)}>
-            <Picture key={item.cover_url} src={item.cover_url} alt="" />
+            <Picture key={item.cover_url} src={item.cover_url} observe={index < 3 ? undefined : observeCover} />
           </button>}
           <div className="card-meta"><span className="pill">{kind(item)}</span>
             <span>{label}{imported ? ' · 导入' : ''}</span></div>
@@ -137,19 +198,20 @@ export default function HotspotFeed({ hotspots, busy, onCreate, admin, onRefresh
           {item.summary && <p>{item.summary}</p>}
           <div className="work-time">{dateFormat.format(new Date(item.published_at || item.collected_at || item.created_at))}
             {item.published_at ? (item.source_metrics.is_topic ? ' 事件时间' : ' 发布') : item.collected_at ? ' 采集' : ' 添加'}</div>
-          <div className="card-bottom"><Button type="link" onClick={() => setDetail(item.id)}>详情</Button>
+          <div className="card-bottom"><button type="button" onClick={() => setDetail(item.id)}>详情</button>
             <SourceLink item={item} />
-            {onCreate && <Button disabled={busy} onClick={() => onCreate(item.id)}>开始创作 ↗</Button>}
+            {onCreate && <button type="button" disabled={busy} onClick={() => onCreate(item.id)}>开始创作 ↗</button>}
           </div>
-        </Card>
-      })}</div>
-      <div className="hotspot-pagination"><Pagination current={current} pageSize={pageSize} total={filtered.length}
-        onChange={setPage} showSizeChanger={false} hideOnSinglePage responsive /></div>
-    </> : <div className="hotspot-source-empty"><Empty description={notes
-      ? '还没有小红书内容。管理员可导入已获授权的图文笔记。'
-      : source === 'manual' ? '点击「添加内容」提交参考素材。'
-      : source === 'history' ? '暂无历史图文。'
-      : '暂无近 72 小时的上榜图文。管理员可在「采集来源」中立即采集或查看执行记录。'} /></div>}
-    {detail && <Detail key={detail} id={detail} close={() => setDetail(undefined)} onCreate={onCreate} busy={busy} />}
-  </section>
+        </article>
+      })}</div> : <div className="hotspot-source-empty"><Empty description={notes
+        ? '还没有小红书内容。管理员可导入已获授权的图文笔记。'
+        : source === 'manual' ? '点击「添加内容」提交参考素材。'
+        : source === 'history' ? '暂无历史图文。'
+        : '暂无近 72 小时的上榜图文。管理员可在「采集来源」中立即采集或查看执行记录。'} /></div>}
+    </div>
+    {filtered.length > pageSize && <div className="hotspot-pagination">
+      <Pagination current={current} pageSize={pageSize} total={filtered.length}
+        onChange={setPage} showSizeChanger={false} responsive />
+    </div>}
+  </>
 }
