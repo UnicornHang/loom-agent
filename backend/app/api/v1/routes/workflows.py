@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AgentEvent, Hotspot, User, Workflow
+from app.models import AgentEvent, Hotspot, User, Workflow, WorkflowWorkspace
 from app.schemas import AgentEventRead, WorkflowCreate, WorkflowRead
 from app.security import current_user, require_csrf, require_roles
 
@@ -27,6 +27,9 @@ def create_workflow(payload: WorkflowCreate, db: Session = Depends(get_db),
     workflow = Workflow(hotspot_id=hotspot.id, tenant_id=user.tenant_id, created_by_user_id=user.id)
     db.add(workflow)
     db.flush()
+    # Freeze the collected text at creation. A later refresh must not edit a user's draft.
+    if hotspot.content_type == "article" and hotspot.body:
+        db.add(WorkflowWorkspace(workflow_id=workflow.id, material=hotspot.body, rights_confirmed=False))
     db.add(AgentEvent(workflow_id=workflow.id, sequence=1, agent_type="system", event_type="created",
                       title="工作流已创建", summary="等待确认素材，尚未调用模型。"))
     db.commit()

@@ -168,6 +168,7 @@ class ReviewResult(Base):
 
 class SourceConfiguration(Base):
     __tablename__ = 'source_configurations'
+
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     tenant_id: Mapped[str] = mapped_column(String(32), index=True)
     revision: Mapped[int] = mapped_column(Integer, default=1)
@@ -305,6 +306,13 @@ class Hotspot(Base):
     source_kind: Mapped[str] = mapped_column(String(30), default="manual")
     source_item_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     source_metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    author: Mapped[str | None] = mapped_column(String(150))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cover_url: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    body: Mapped[str | None] = mapped_column(Text, deferred=True)
+    image_urls: Mapped[list[str]] = mapped_column(JSON, default=list, deferred=True)
+    image_positions: Mapped[list[int]] = mapped_column(JSON, default=list, deferred=True)
     collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     industry: Mapped[str] = mapped_column(String(100), default="3C")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

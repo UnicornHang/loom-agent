@@ -1,31 +1,53 @@
-from typing import Literal, Annotated
+from typing import Annotated
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, computed_field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import SourceConfiguration, CollectionRun, User, utcnow
 from app.security import require_roles, require_csrf
 from app.services.collection_scheduler import preflight
+from app.collectors.registry import ADAPTERS
 
 router = APIRouter(prefix='/sources', tags=['sources'])
 
-class SourceWrite(BaseModel):
+class SourceFields(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
     name: str = Field(min_length=1, max_length=100)
-    adapter: Literal['douyin_hot_search', 'weibo_hot_search', 'bilibili_popular', 'xiaohongshu_hot_search', 'douyin_official', 'licensed_feed', 'custom_authorized']
-    industry: str = Field(min_length=1, max_length=100)
+    adapter: str
+    industry: str = Field(default='通用', min_length=1, max_length=100)
     keywords: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=100)
     interval_minutes: int = Field(default=60, ge=15, le=1440)
     enabled: bool = False
     authorization_note: str = Field(default='', max_length=3000)
     revision: int = Field(default=0, ge=0)
 
-class SourceRead(SourceWrite):
+class SourceWrite(SourceFields):
+    @field_validator('adapter')
+    @classmethod
+    def article_source(cls, value):
+        if value not in ADAPTERS:
+            raise ValueError('只支持近期热门图文榜单')
+        return value
+
+    @field_validator('keywords')
+    @classmethod
+    def no_targeting(cls, value):
+        if value:
+            raise ValueError('热门图文按榜单采集，无需指定关键词')
+        return value
+
+
+class SourceRead(SourceFields):
     model_config = ConfigDict(from_attributes=True)
     id: str
     next_run_at: datetime
+
+    @computed_field
+    @property
+    def can_collect(self) -> bool:
+        return self.adapter in ADAPTERS
 
 def get_source(db, user, source_id):
     row = db.get(SourceConfiguration, source_id)

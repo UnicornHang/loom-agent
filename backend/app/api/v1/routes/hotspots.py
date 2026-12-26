@@ -1,18 +1,43 @@
-from fastapi import APIRouter, Depends, status
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Hotspot, User
-from app.schemas import HotspotCreate, HotspotRead
+from app.schemas import HotspotCreate, HotspotRead, HotspotDetail
 from app.security import current_user, require_csrf, require_roles
+from app.collectors.notes import NoteImport
+from app.services.collection_scheduler import save_items
+from app.services.locks import tenant_lock
 
 router = APIRouter(prefix="/hotspots", tags=["hotspots"])
 
 
+@router.post("/xiaohongshu/import", dependencies=[Depends(require_csrf)])
+def import_notes(notes: Annotated[list[NoteImport], Body(min_length=1, max_length=50)],
+                 db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    items = [note.as_item() for note in notes]
+    tenant_lock(db, user.tenant_id, 'public-board-ingestion')
+    counts = save_items(db, user.tenant_id, 'xiaohongshu_notes', items)
+    db.commit()
+    return counts
+
+
 @router.get("", response_model=list[HotspotRead])
 def list_hotspots(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return db.scalars(select(Hotspot).where(Hotspot.tenant_id == user.tenant_id).order_by(Hotspot.collected_at.desc().nullslast(), Hotspot.created_at.desc())).all()
+    return db.scalars(select(Hotspot).where(Hotspot.tenant_id == user.tenant_id).order_by(
+        Hotspot.collected_at.desc().nullslast(), Hotspot.published_at.desc().nullslast(),
+        Hotspot.created_at.desc(), Hotspot.id)).all()
+
+
+@router.get("/{hotspot_id}", response_model=HotspotDetail)
+def read_hotspot(hotspot_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    row = db.scalar(select(Hotspot).where(Hotspot.id == hotspot_id, Hotspot.tenant_id == user.tenant_id))
+    if not row:
+        raise HTTPException(404, "热点不存在")
+    return row
 
 
 @router.post("", response_model=HotspotRead, status_code=status.HTTP_201_CREATED,

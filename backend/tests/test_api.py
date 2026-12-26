@@ -41,22 +41,28 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert manager_user.status_code == 201
         assert creator.post("/api/v1/auth/login", json={"username": "creator", "password": "CreatorPassword123!"}).status_code == 200
         creator_csrf = {"X-CSRF-Token": creator.cookies["loom_csrf"]}
-        source_payload = {'name': '待授权来源', 'adapter': 'douyin_official', 'industry': '3C', 'keywords': [], 'enabled': True, 'interval_minutes': 60}
+        source_payload = {'name': '图文来源', 'adapter': 'ithome_daily', 'enabled': True, 'interval_minutes': 60}
+        for invalid in [{'keywords': ['耳机']}, {'adapter': 'ifanr_articles'}]:
+            assert admin.post('/api/v1/sources', json={**source_payload, **invalid}, headers=admin_csrf).status_code == 422
         assert creator.post('/api/v1/sources', json=source_payload, headers=creator_csrf).status_code == 403
         assert admin.post('/api/v1/sources', json={**source_payload, 'interval_minutes': 0}, headers=admin_csrf).status_code == 422
         source = admin.post('/api/v1/sources', json=source_payload, headers=admin_csrf)
         assert source.status_code == 201
         source_id = source.json()['id']
-        assert admin.post(f'/api/v1/sources/{source_id}/run', headers=admin_csrf).json()['status'] == 'blocked'
+        assert source.json()['can_collect']
+        video_source = {**source_payload, 'adapter': 'bilibili_popular'}
+        assert admin.post('/api/v1/sources', json=video_source, headers=admin_csrf).status_code == 422
+        assert admin.put(f'/api/v1/sources/{source_id}', json={**video_source, 'revision': 1}, headers=admin_csrf).status_code == 422
         from app.services.collection_scheduler import dispatch_due
         with Session(engine) as db:
             assert dispatch_due(db) == 1
             assert dispatch_due(db) == 0
-        assert len(admin.get(f'/api/v1/sources/{source_id}/runs').json()) == 2
+        runs = admin.get(f'/api/v1/sources/{source_id}/runs').json()
+        assert len(runs) == 1 and runs[0]['trigger'] == 'scheduled'
         assert admin.get('/api/v1/hotspots').json() == []
         assert admin.put(f'/api/v1/sources/{source_id}', json={**source_payload, 'revision': 0}, headers=admin_csrf).status_code == 409
         assert admin.put(f'/api/v1/sources/{source_id}', json={**source_payload, 'revision': 1, 'enabled': False}, headers=admin_csrf).status_code == 200
-        public_source = admin.post('/api/v1/sources', json={**source_payload, 'adapter': 'douyin_hot_search', 'enabled': False}, headers=admin_csrf)
+        public_source = admin.post('/api/v1/sources', json={**source_payload, 'enabled': False}, headers=admin_csrf)
         assert public_source.status_code == 201
         public_id = public_source.json()['id']
         queued = admin.post(f'/api/v1/sources/{public_id}/run', headers=admin_csrf).json()

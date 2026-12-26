@@ -1,7 +1,17 @@
 export type User = { id: string; username: string; role: 'admin' | 'product_manager' | 'creator' | 'reviewer' | 'viewer'; is_active: boolean; created_at: string }
 export type ProductGroup = { id: string; name: string; created_at: string }
 export type Product = { id: string; group_id: string | null; sku: string; name: string; category: string; description: string; status: string; created_at: string }
-export type Hotspot = { id: string; title: string; summary: string; content_type: 'text' | 'article' | 'video'; source_url: string | null; source_kind: string; industry: string; created_at: string; source_metrics: { rank?: number; hot_value?: number; material_available?: boolean }; collected_at: string | null }
+export type Hotspot = {
+  recent_hot: boolean
+  id: string; title: string; summary: string; content_type: 'text' | 'article' | 'video'
+  source_url: string | null; source_kind: string; industry: string; created_at: string; collected_at: string | null
+  author: string | null; published_at: string | null; cover_url: string | null; tags: string[]
+  source_metrics: {
+    rank?: number | null; hot_value?: number; material_available?: boolean; image_count?: number; is_topic?: boolean
+    view?: number; like?: number; reply?: number; favorite?: number; share?: number; coin?: number; danmaku?: number
+  }
+}
+export type HotspotDetail = Hotspot & { body: string | null; image_urls: string[]; image_positions: number[] }
 export type Workflow = { id: string; hotspot_id: string; status: string; current_step: string; created_at: string }
 export type AgentEvent = { id: string; sequence: number; agent_type: string; event_type: string; title: string; summary: string; created_at: string }
 
@@ -91,6 +101,10 @@ export const api = {
   createProduct: (data: { sku: string; name: string; category: string; description: string; group_id: string }) => request<Product>('/products', { method: 'POST', body: JSON.stringify(data) }),
   assignProductGroup: (productId: string, group_id: string) => request<Product>(`/products/${productId}/group`, { method: 'PATCH', body: JSON.stringify({ group_id }) }),
   hotspots: () => request<Hotspot[]>('/hotspots'),
+  hotspot: (id: string) => request<HotspotDetail>(`/hotspots/${id}`),
+  importNotes: (notes: unknown[]) => request<{ inserted: number; updated: number }>('/hotspots/xiaohongshu/import', {
+    method: 'POST', body: JSON.stringify(notes),
+  }),
   createHotspot: (data: { title: string; summary: string; content_type: Hotspot['content_type']; source_url: string | null; industry: string }) => request<Hotspot>('/hotspots', { method: 'POST', body: JSON.stringify(data) }),
   workflows: () => request<Workflow[]>('/workflows'),
   createWorkflow: (hotspot_id: string) => request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify({ hotspot_id }) }),
@@ -108,7 +122,7 @@ export type Workspace = { revision: number; material: string; rights_confirmed: 
 export type Artifact = { id: string; workflow_id: string; version: number; kind: string; title: string; units: { id: string; text: string; image_description: string; shot_size?: string; camera_movement?: string; composition?: string; duration_seconds?: number; image_asset_id?: string | null }[]; status: string; origin: string; content_hash: string; created_at: string; review_status?: string; findings?: { unit_id: string; excerpt: string; reason: string; suggestion: string }[] }
 export type AgentRun = { id: string; workflow_id: string; configuration_id: string; workspace_revision: number; status: string; error: string; created_at: string }
 export type SourceInput = { name: string; adapter: string; industry: string; keywords: string[]; interval_minutes: number; enabled: boolean; authorization_note: string; revision: number }
-export type SourceConfig = SourceInput & { id: string; next_run_at: string }
+export type SourceConfig = SourceInput & { id: string; next_run_at: string; can_collect: boolean }
 export type CollectionRun = { id: string; source_revision: number; trigger: string; status: string; summary: string; created_at: string; counts?: { received: number; valid: number; inserted: number; updated: number } }
 export type SkillVersion = { id: string; skill_key: string; version: number; status: string; manifest: { name: string; description: string; agents: string[]; industries: string[]; variables: string[] }; content: string; created_at: string }
 export type MCPServer = { id: string; revision: number; name: string; endpoint: string; timeout_seconds: number; data_scope: string; enabled: boolean; has_token: boolean; tested_revision: number | null; tools: { name: string; description: string; inputSchema: object }[] }

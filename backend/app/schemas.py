@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.collectors.base import recent_ranked
 
 
 class ProductCreate(BaseModel):
@@ -95,6 +97,22 @@ class HotspotRead(HotspotCreate):
     source_item_id: str | None = None
     source_metrics: dict = Field(default_factory=dict)
     collected_at: datetime | None = None
+    author: str | None = None
+    published_at: datetime | None = None
+    cover_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def recent_hot(self) -> bool:
+        return (self.content_type == 'article' and self.source_metrics.get('image_count', 0) > 0
+                and recent_ranked(self.published_at, self.source_metrics.get('rank'), datetime.now(timezone.utc)))
+
+
+class HotspotDetail(HotspotRead):
+    body: str | None = None
+    image_urls: list[str]
+    image_positions: list[int]
 
 
 class WorkflowCreate(BaseModel):

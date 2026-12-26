@@ -1,7 +1,4 @@
-"""Explicit allowlist; source configuration cannot supply arbitrary request URLs."""
-from app.collectors.douyin_hot import DouyinHotAdapter
-from app.collectors.public_boards import WeiboHotAdapter, BilibiliPopularAdapter, XiaohongshuHotAdapter
+"""Only illustrated article sources may be scheduled or fetched."""
+from app.collectors.ranked_articles import ITHomeDaily, ThePaperHot
 
-ADAPTERS = {adapter.source_id: adapter for adapter in (
-    DouyinHotAdapter, WeiboHotAdapter, BilibiliPopularAdapter, XiaohongshuHotAdapter,
-)}
+ADAPTERS = {cls.source_id: cls for cls in (ITHomeDaily, ThePaperHot)}

@@ -67,7 +67,9 @@ export default function WorkspacePanel({ workflowId, onChange }: { workflowId: s
   return <Space orientation="vertical" style={{ width: '100%', marginBottom: 24 }}>
     {error && <Alert type="error" title={error} />}
     <Card title="参考素材确认">
-      <Typography.Paragraph>粘贴有权使用的文章正文或视频文字稿。仅有链接或摘要不能代表系统已取得原始素材。</Typography.Paragraph>
+      <Typography.Paragraph>{state.step === 'material_review' && state.material
+        ? '已填入创建工作流时采集的正文。请核对内容并确认使用权限，配图不会自动用于创作。'
+        : '粘贴有权使用的文章正文或视频文字稿。视频简介和话题封面不作为正文。'}</Typography.Paragraph>
       <Input.TextArea rows={6} value={material} disabled={busy || state.step === 'completed'} maxLength={100000} onChange={e => setMaterial(e.target.value)} />
       <Checkbox checked={rights} disabled={busy || state.step === 'completed'} onChange={e => setRights(e.target.checked)}>我确认有权使用所提交的素材</Checkbox>
       <Button disabled={busy || !rights || material.trim().length < 20 || state.step === 'completed'} onClick={() => Modal.confirm({ title: '确认参考素材？', content: '重新确认会使已有产品选择和草稿失效。', onOk: () => perform(() => api.setMaterial(workflowId, state.revision, material)) })}>确认素材</Button>

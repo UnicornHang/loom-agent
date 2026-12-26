@@ -19,7 +19,7 @@ def test_existing_development_database_upgrades_without_recreating_tables(tmp_pa
                    cwd=backend, env=env, check=True, capture_output=True)
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM products WHERE id='legacy-product'").fetchone()[0] == 1
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0017_repair_entry_hash"
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0019_image_positions"
         assert "group_id" in {row[1] for row in connection.execute("PRAGMA table_info(products)")}
         assert "users" in {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
@@ -37,4 +37,4 @@ def test_repairs_database_with_missing_workflow_entry_hash(tmp_path: Path):
                    cwd=backend, env=env, check=True, capture_output=True)
     with sqlite3.connect(database) as connection:
         assert 'entry_hash' in {row[1] for row in connection.execute('PRAGMA table_info(workflows)')}
-        assert connection.execute("SELECT COUNT(*) FROM hotspots WHERE id='kept'").fetchone()[0] == 1
+        assert connection.execute("SELECT body, image_urls, image_positions, tags FROM hotspots WHERE id='kept'").fetchone() == (None, '[]', '[]', '[]')

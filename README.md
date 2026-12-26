@@ -1,6 +1,6 @@
 # Loom 内容工作台
 
-多 Agent 种草内容平台的第一阶段代码骨架。现在可以录入产品和内容灵感、从灵感创建工作流、查看流程事件。Agent 模型、自动采集和实际内容生成尚未接入，界面会明确显示待配置状态。
+多 Agent 种草内容平台。可以维护产品、采集作品和热点、从参考内容创建工作流，并跟踪创作进度。
 
 ## 本地启动
 
@@ -20,7 +20,7 @@ docker compose logs -f api
 docker compose down
 ```
 
-开发容器使用源码挂载和热更新。Compose 中的固定口令只供本机开发；后台 Worker、自动采集和 MinIO 业务接入尚未实现。`docker compose down -v` 会删除开发数据卷，请仅在明确需要重置数据时使用。
+开发容器使用源码挂载。采集器代码更新后用 `docker compose restart collector` 重新加载。Compose 中的固定口令只供本机开发。`docker compose down -v` 会删除开发数据卷，请仅在明确需要重置数据时使用。
 
 首次启动后，在终端创建管理员（交互输入密码，不会写入配置文件）：
 
@@ -58,7 +58,9 @@ npm run dev
 
 账号与产品授权、产品维护与图片、聊天式素材入口、模型/预算/Prompt/Skill/MCP配置、混合推荐、后台文章/剧本/分镜候选、局部编辑、人工配图、按需文本审核、内容库及下载已加入开发实现。
 
-Agent后台使用LangGraph + Celery + Redis，运行状态、outbox与内容版本保存在PostgreSQL。开发环境还需启动worker与scheduler服务：`docker compose up -d --build`。无密钥、无预算或未发布配置时不会调用模型。数据采集已接抖音公开热搜、微博热搜和B站热门，采集标题、排名、可获得的热度和链接；小红书热词提供实验适配器，实测接口HTTP 500，暂不可用。
+Agent 后台使用 LangGraph、Celery 和 Redis，运行状态、outbox 与内容版本保存在 PostgreSQL。无密钥、无预算或未发布配置时不会调用模型。
+
+管理员在「采集来源」选择「IT 之家日榜」或「澎湃新闻热榜」，立即采集或开启定时执行。系统自动筛选近 72 小时发布、有正文和配图的上榜文章，排除视频，无需指定关键词或账号。「热点信息大厅」默认展示近期热门，另有历史图文和授权笔记导入。详见[作品采集与导入](docs/数据采集第一版.md)。
 
 运行全局检查：`powershell -File scripts/check.ps1`。后端依赖锁定于`backend/requirements.lock`，前端使用`package-lock.json`。模型自动测试使用受控响应，真实供应商尚待管理员配置后联调。
 

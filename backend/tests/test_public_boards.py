@@ -6,7 +6,8 @@ import pytest
 from app.collectors.douyin_hot import CollectionError
 from app.collectors.public_boards import WeiboHotAdapter, BilibiliPopularAdapter, XiaohongshuHotAdapter
 from app.collectors.registry import ADAPTERS
-from app.api.v1.routes.sources import SourceWrite
+from app.collectors.douyin_hot import DouyinHotAdapter
+from app.collectors.ifanr import IfanrAdapter
 
 
 CASES = [
@@ -61,36 +62,30 @@ def test_empty_success_is_distinct(cls, payload):
     assert batch.items == [] and batch.raw_count == 0
 
 
-@pytest.mark.parametrize('cls,payload,raw,valid', CASES)
-def test_registered_source_ingestion(cls, payload, raw, valid):
+@pytest.mark.parametrize('cls', [DouyinHotAdapter, WeiboHotAdapter, BilibiliPopularAdapter, XiaohongshuHotAdapter, IfanrAdapter])
+def test_legacy_sources_cannot_schedule_fetch_or_replay(cls):
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import sessionmaker
     from app.db import Base
     from app.models import SourceConfiguration, CollectionRun, Hotspot
-    from app.services.collection_scheduler import preflight, execute_collection
+    from app.services.collection_scheduler import dispatch_due, preflight, execute_collection
 
-    assert ADAPTERS[cls.source_id] is cls
-    SourceWrite(name='测试', adapter=cls.source_id, industry='通用')
+    assert cls.source_id not in ADAPTERS
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     with sessions() as db:
         source = SourceConfiguration(tenant_id='demo', name='测试', adapter=cls.source_id,
-                                     industry='通用', keywords=[], interval_minutes=60)
+                                     industry='通用', keywords=[], interval_minutes=60, enabled=True)
         db.add(source); db.flush()
-        run = preflight(db, source, 'manual'); db.commit()
-        run_id, source_id = run.id, source.id
-    factory = lambda: cls(httpx.MockTransport(lambda request: httpx.Response(200, json=payload)))
-    execute_collection(run_id, sessions, factory)
+        assert dispatch_due(db) == 0
+        assert preflight(db, source, 'manual').status == 'blocked'
+        old = CollectionRun(source_id=source.id, source_revision=source.revision, trigger='scheduled',
+                            status='queued', snapshot={'adapter': cls.source_id}, summary='旧任务')
+        db.add(old)
+        db.commit()
+    execute_collection(old.id, sessions, lambda: pytest.fail('不得请求非图文来源'))
     with sessions() as db:
-        assert db.get(CollectionRun, run_id).status == 'succeeded'
-        item = db.scalar(select(Hotspot))
-        assert item.source_kind == cls.source_id
-        assert item.content_type == ('video' if cls is BilibiliPopularAdapter else 'text')
-        run = preflight(db, db.get(SourceConfiguration, source_id), 'manual'); db.commit()
-        second_id = run.id
-    execute_collection(second_id, sessions, factory)
-    with sessions() as db:
-        assert db.get(CollectionRun, second_id).counts['updated'] == valid
-        assert len(db.scalars(select(Hotspot)).all()) == valid
+        assert db.get(CollectionRun, old.id).status == 'blocked'
+        assert not db.scalars(select(Hotspot)).all()
     engine.dispose()

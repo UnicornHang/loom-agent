@@ -2,15 +2,18 @@
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import httpx
 
-from app.collectors.base import SourceAdapter, SourceItem, FetchBatch
+from app.collectors.base import SourceAdapter, SourceItem, FetchBatch, image_url
 from app.collectors.douyin_hot import CollectionError
 
 
 class PublicBoardAdapter(SourceAdapter):
+    accept = 'application/json'
+    ranked = True
     allowed_fields = frozenset({'title', 'id', 'rank', 'metrics', 'url'})
 
     def __init__(self, transport=None):
@@ -19,13 +22,16 @@ class PublicBoardAdapter(SourceAdapter):
     def rows(self, payload):
         raise NotImplementedError
 
+    def parse_rows(self, body):
+        return self.rows(json.loads(body))
+
     async def fetch(self, cursor=None, since=None):
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(20, connect=5),
                                          follow_redirects=False, trust_env=False) as client:
                 async with client.stream('GET', self.endpoint, headers={
                     'User-Agent': 'Mozilla/5.0', 'Referer': self.referer,
-                    'Accept': 'application/json', 'Accept-Encoding': 'identity',
+                    'Accept': self.accept, 'Accept-Encoding': 'identity',
                 }) as response:
                     if response.status_code in (401, 403, 412, 429):
                         raise CollectionError('平台限制访问或触发限流，已停止本轮采集。', blocked=True)
@@ -36,7 +42,7 @@ class PublicBoardAdapter(SourceAdapter):
                         body.extend(chunk)
                         if len(body) > 2_000_000:
                             raise CollectionError('榜单响应超过大小限制')
-            rows = self.rows(json.loads(body))
+            rows = self.parse_rows(body)
             if not isinstance(rows, list):
                 raise CollectionError('平台响应结构变化，未生成热点数据。')
             items, seen = [], set()
@@ -48,7 +54,7 @@ class PublicBoardAdapter(SourceAdapter):
                     continue
                 if item.source_item_id in seen: continue
                 seen.add(item.source_item_id)
-                item.rank = rank
+                item.rank = rank if self.ranked else None
                 items.append(item)
             if rows and not items:
                 raise CollectionError('榜单条目均无法解析，可能需要更新采集器')
@@ -58,7 +64,7 @@ class PublicBoardAdapter(SourceAdapter):
         except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):
             raise CollectionError('榜单请求失败或格式不兼容，未使用占位数据。') from None
 
-    def item(self, title, url, item_id=None, metrics=None, content_type='text'):
+    def item(self, title, url, item_id=None, metrics=None, content_type='text', **fields):
         if not isinstance(title, str) or not title.strip(): raise ValueError('缺少标题')
         title = title.strip()[:300]
         clean = {}
@@ -69,7 +75,7 @@ class PublicBoardAdapter(SourceAdapter):
                 clean[key] = int(value)
         return SourceItem(source_id=self.source_id, source_item_id=item_id or hashlib.sha256(title.encode()).hexdigest(),
                           title=title, source_url=url, content_type=content_type, metrics=clean,
-                          summary='公开榜单线索；未取得完整正文或视频素材。', material_available=False)
+                          **fields)
 
 
 class WeiboHotAdapter(PublicBoardAdapter):
@@ -88,6 +94,7 @@ class WeiboHotAdapter(PublicBoardAdapter):
 
 
 class BilibiliPopularAdapter(PublicBoardAdapter):
+    allowed_fields = frozenset({'title', 'bvid', 'pic', 'owner', 'pubdate', 'desc', 'tname', 'stat'})
     source_id = 'bilibili_popular'
     endpoint = 'https://api.bilibili.com/x/web-interface/popular?pn=1&ps=50'
     referer = 'https://www.bilibili.com/'
@@ -100,9 +107,20 @@ class BilibiliPopularAdapter(PublicBoardAdapter):
         bvid = raw.get('bvid')
         if not isinstance(bvid, str) or not re.fullmatch(r'BV[A-Za-z0-9]{10}', bvid):
             raise ValueError('无效视频标识')
-        stat = raw.get('stat') or {}
+        stat = raw.get('stat') if isinstance(raw.get('stat'), dict) else {}
+        metrics = {key: stat.get(key) for key in ('view', 'like', 'reply', 'favorite', 'share', 'coin', 'danmaku')}
+        metrics['hot_value'] = stat.get('view')
+        owner = raw.get('owner')
+        author = owner.get('name') if isinstance(owner, dict) else None
+        timestamp = raw.get('pubdate')
+        published = (datetime.fromtimestamp(timestamp, timezone.utc)
+                     if type(timestamp) is int and 946684800 <= timestamp <= 4102444800 else None)
+        desc, category = raw.get('desc'), raw.get('tname')
         return self.item(raw.get('title'), f'https://www.bilibili.com/video/{bvid}', bvid,
-                         {'hot_value': stat.get('view'), 'view': stat.get('view'), 'like': stat.get('like')}, 'video')
+                         metrics, 'video', cover_url=image_url(raw.get('pic'), 'hdslb.com'),
+                         published_at=published, author=author.strip()[:150] if isinstance(author, str) else None,
+                         summary=desc.strip()[:5000] if isinstance(desc, str) else '',
+                         tags=[category.strip()[:80]] if isinstance(category, str) and category.strip() else [])
 
 
 class XiaohongshuHotAdapter(PublicBoardAdapter):

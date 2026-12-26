@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timezone
 from urllib.parse import quote
 import httpx
-from app.collectors.base import SourceAdapter, SourceItem, FetchBatch
+from app.collectors.base import SourceAdapter, SourceItem, FetchBatch, image_url
 
 class CollectionError(Exception):
     def __init__(self, message, blocked=False):
@@ -13,7 +13,7 @@ class CollectionError(Exception):
 
 class DouyinHotAdapter(SourceAdapter):
     source_id = 'douyin_hot_search'
-    allowed_fields = frozenset({'word', 'sentence_id', 'hot_value', 'event_time'})
+    allowed_fields = frozenset({'word', 'sentence_id', 'hot_value', 'event_time', 'word_cover'})
     endpoint = 'https://www.douyin.com/aweme/v1/web/hot/search/list/'
 
     def __init__(self, transport=None):
@@ -36,8 +36,13 @@ class DouyinHotAdapter(SourceAdapter):
             timestamp = int(raw.get('event_time', 0))
             if 946684800 <= timestamp <= 4102444800: published_at = datetime.fromtimestamp(timestamp, timezone.utc)
         except (TypeError, ValueError, OverflowError): pass
+        cover = raw.get('word_cover')
+        urls = cover.get('url_list') if isinstance(cover, dict) else None
+        # Multiple URLs here are CDN mirrors of one topic cover.
+        images = (image_url(u, 'douyinpic.com') for u in urls if isinstance(u, str)) if isinstance(urls, list) else ()
         return SourceItem(source_id=self.source_id, source_item_id=item_id, title=word, source_url=url,
-            content_type='text', published_at=published_at, summary='抖音公开热搜话题线索；未取得原视频或完整正文。', metrics=metrics, material_available=False)
+            content_type='text', published_at=published_at, cover_url=next(filter(None, images), None),
+            summary='抖音热搜话题，可前往来源查看相关作品。', metrics=metrics)
 
     async def fetch(self, cursor=None, since=None):
         timeout = httpx.Timeout(20, connect=5)

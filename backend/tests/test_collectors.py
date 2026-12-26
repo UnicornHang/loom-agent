@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from app.db import Base
 from app.models import SourceConfiguration, CollectionRun, Hotspot
 from app.collectors.douyin_hot import DouyinHotAdapter, CollectionError
+from app.collectors.ranked_articles import ITHomeDaily
 from app.services.collection_scheduler import preflight, execute_collection
 
 def adapter_for(payload, status=200):
@@ -34,7 +35,7 @@ def test_changed_shape_and_empty_board_are_distinct():
     batch = asyncio.run(adapter_for({'status_code': 0, 'data': {'word_list': []}}).fetch(None, None))
     assert batch.items == [] and batch.raw_count == 0
 
-def test_collection_ingests_updates_and_isolates_tenants():
+def test_collection_ingests_updates_and_isolates_tenants(daily_board):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
@@ -42,12 +43,13 @@ def test_collection_ingests_updates_and_isolates_tenants():
         with sessions() as db:
             source = db.scalar(select(SourceConfiguration).where(SourceConfiguration.tenant_id == tenant))
             if not source:
-                source = SourceConfiguration(tenant_id=tenant, name='抖音热搜', adapter='douyin_hot_search', industry='通用', keywords=[], interval_minutes=60)
+                source = SourceConfiguration(tenant_id=tenant, name='图文日榜', adapter='ithome_daily', industry='通用', keywords=[], interval_minutes=60)
                 db.add(source); db.flush()
             run = preflight(db, source, 'manual'); db.commit()
             return run.id, source.id
-    payload = {'status_code': 0, 'data': {'word_list': [{'word': '真实标题', 'sentence_id': '123', 'hot_value': 100}]}}
-    factory = lambda: adapter_for(payload)
+    title = '第一版标题'
+    def factory():
+        return daily_board('图文正文<img src="https://img.ithome.com/a.jpg">', title=title)
     first, source_id = queue()
     with sessions() as db:
         existing = preflight(db, db.get(SourceConfiguration, source_id), 'manual')
@@ -57,14 +59,14 @@ def test_collection_ingests_updates_and_isolates_tenants():
     with sessions() as db:
         run = db.get(CollectionRun, first)
         assert run.status == 'succeeded' and run.counts['inserted'] == 1
-        assert db.scalars(select(Hotspot)).first().source_metrics['hot_value'] == 100
-    payload['data']['word_list'][0]['hot_value'] = 200
+        assert db.scalars(select(Hotspot)).first().title == title
+    title = '修订后标题'
     second, _ = queue()
     execute_collection(second, sessions, factory)
     with sessions() as db:
         assert db.get(CollectionRun, second).counts['updated'] == 1
         assert len(db.scalars(select(Hotspot)).all()) == 1
-        assert db.scalars(select(Hotspot)).first().source_metrics['hot_value'] == 200
+        assert db.scalars(select(Hotspot)).first().title == title
     foreign, _ = queue('another-company')
     execute_collection(foreign, sessions, factory)
     with sessions() as db: assert len(db.scalars(select(Hotspot)).all()) == 2
@@ -80,10 +82,10 @@ def test_failure_does_not_insert_placeholder():
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     with sessions() as db:
-        source = SourceConfiguration(tenant_id='demo', name='抖音', adapter='douyin_hot_search', industry='通用', keywords=[], interval_minutes=60)
+        source = SourceConfiguration(tenant_id='demo', name='图文', adapter='ithome_daily', industry='通用', keywords=[], interval_minutes=60)
         db.add(source); db.flush()
         run = preflight(db, source, 'manual'); db.commit(); run_id = run.id
-    execute_collection(run_id, sessions, lambda: adapter_for({}, 429))
+    execute_collection(run_id, sessions, lambda: ITHomeDaily(httpx.MockTransport(lambda request: httpx.Response(429))))
     with sessions() as db:
         assert db.get(CollectionRun, run_id).status == 'blocked'
         assert db.scalars(select(Hotspot)).all() == []
