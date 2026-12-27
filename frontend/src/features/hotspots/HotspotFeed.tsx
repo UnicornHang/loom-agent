@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Alert, Button, Empty, Modal, Pagination, Segmented, Select, Spin, Tabs } from 'antd'
 import { EditOutlined, ReadOutlined } from '@ant-design/icons'
 import ArticleReader, { articlePhotos } from './ArticleReader'
-import { api, type Hotspot, type HotspotDetail } from '../../api'
+import { api, type Hotspot, type HotspotDetail, type TopicChoice } from '../../api'
+import AnalysisPanel from './AnalysisPanel'
 import NoteImport from './NoteImport'
 import './hotspots.css'
 import { boards } from '../sources/boards'
@@ -16,7 +17,7 @@ const pageSize = 12
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
 })
-type Actions = { busy: boolean; onCreate?: (id: string) => void }
+type Actions = { busy: boolean; onCreate?: (id: string, topic?: TopicChoice) => void | Promise<void> }
 
 function kind(item: Hotspot) {
   if (item.content_type === 'video') return '视频'
@@ -98,6 +99,7 @@ function Detail({ id, close, busy, onCreate }: Actions & { id: string; close: ()
   const [item, setItem] = useState<HotspotDetail>()
   const [error, setError] = useState('')
   const [mode, setMode] = useState('article')
+  const [openedAnalysis, setOpenedAnalysis] = useState(false)
   useEffect(() => {
     let active = true
     api.hotspot(id).then(value => { if (active) setItem(value) })
@@ -105,12 +107,17 @@ function Detail({ id, close, busy, onCreate }: Actions & { id: string; close: ()
     return () => { active = false }
   }, [id])
   const photos = item ? articlePhotos(item) : []
+  const canAnalyze = item?.content_type === 'article' && !!onCreate
   return <Modal open centered width={844} className="work-reader" onCancel={close}
     title={<div className="reader-toolbar">
       <span className="reader-source"><ReadOutlined />{item ? sources[group(item)] || kind(item) : '内容详情'}</span>
-      {photos.length > 0 && <Segmented aria-label="阅读模式" value={mode} onChange={setMode} options={[
+      {(photos.length > 0 || canAnalyze) && <Segmented aria-label="阅读模式" value={mode} onChange={key => {
+        setMode(key)
+        if (key === 'analysis') setOpenedAnalysis(true)
+      }} options={[
         { label: '图文', value: 'article' },
-        { label: '图集 ' + photos.length, value: 'gallery' },
+        ...(photos.length ? [{ label: '图集 ' + photos.length, value: 'gallery' }] : []),
+        ...(canAnalyze ? [{ label: 'AI 分析', value: 'analysis' }] : []),
       ]} />}
     </div>}
     footer={<div className="reader-actions">
@@ -118,12 +125,17 @@ function Detail({ id, close, busy, onCreate }: Actions & { id: string; close: ()
       <span className="reader-buttons">
         <Button onClick={close}>关闭</Button>
         {item && onCreate && <Button type="primary" icon={<EditOutlined />} loading={busy}
-          onClick={() => onCreate(id)}>开始创作</Button>}
+          onClick={() => onCreate(id)}>{mode === 'analysis' ? '不选题直接创作' : '开始创作'}</Button>}
       </span>
     </div>}>
     {error ? <Alert type="error" title={error} /> : !item ? <div className="reader-loading"><Spin /></div> :
-      <ArticleReader item={item} photos={photos} gallery={mode === 'gallery'} dateFormat={dateFormat}
-        facts={facts(item, true)} />}
+      <div hidden={mode === 'analysis'}>
+        <ArticleReader item={item} photos={photos} gallery={mode === 'gallery'} dateFormat={dateFormat}
+          facts={facts(item, true)} />
+      </div>}
+    {item && onCreate && openedAnalysis && <div hidden={mode !== 'analysis'}>
+      <AnalysisPanel item={item} busy={busy} onSelect={choice => onCreate(id, choice)} />
+    </div>}
   </Modal>
 }
 

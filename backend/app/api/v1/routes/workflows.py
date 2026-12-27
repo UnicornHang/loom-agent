@@ -6,6 +6,7 @@ from app.db import get_db
 from app.models import AgentEvent, Hotspot, User, Workflow, WorkflowWorkspace
 from app.schemas import AgentEventRead, WorkflowCreate, WorkflowRead
 from app.security import current_user, require_csrf, require_roles
+from app.services.hotspot_analysis import selected_topic
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -24,14 +25,16 @@ def create_workflow(payload: WorkflowCreate, db: Session = Depends(get_db),
     hotspot = db.get(Hotspot, payload.hotspot_id)
     if hotspot is None or hotspot.tenant_id != user.tenant_id:
         raise HTTPException(status_code=404, detail="热点不存在")
+    topic = selected_topic(hotspot, payload.topic) if payload.topic else None
     workflow = Workflow(hotspot_id=hotspot.id, tenant_id=user.tenant_id, created_by_user_id=user.id)
     db.add(workflow)
     db.flush()
     # Freeze the collected text at creation. A later refresh must not edit a user's draft.
     if hotspot.content_type == "article" and hotspot.body:
-        db.add(WorkflowWorkspace(workflow_id=workflow.id, material=hotspot.body, rights_confirmed=False))
+        db.add(WorkflowWorkspace(workflow_id=workflow.id, material=hotspot.body, rights_confirmed=False,
+                                 topic_snapshot=topic))
     db.add(AgentEvent(workflow_id=workflow.id, sequence=1, agent_type="system", event_type="created",
-                      title="工作流已创建", summary="等待确认素材，尚未调用模型。"))
+                      title="工作流已创建", summary="已带入选题，等待确认素材。" if topic else "等待确认素材，尚未调用模型。"))
     db.commit()
     db.refresh(workflow)
     return workflow

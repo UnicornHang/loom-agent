@@ -1,6 +1,6 @@
-import { Button, Input, Select, Form, Menu, Table, Card, Steps, Timeline, Alert, Layout, Space, Modal as AntModal, Empty as AntEmpty } from 'antd'
+import { Button, Input, Select, Form, Table, Card, Timeline, Alert, Space, Modal as AntModal, Empty as AntEmpty } from 'antd'
 import { startTransition, useEffect, useMemo, useState } from 'react'
-import { api, ApiError, type AgentEvent, type Hotspot, type Product, type ProductGroup, type User, type Workflow } from './api'
+import { api, ApiError, type AgentEvent, type Hotspot, type TopicChoice, type Product, type ProductGroup, type User, type Workflow } from './api'
 import AdminPanel from './features/admin/AdminPanel'
 import ProductImages from './features/products/ProductImages'
 import ProductEditor from './features/products/ProductEditor'
@@ -12,21 +12,7 @@ import ContentLibrary from './features/contents/ContentLibrary'
 import SourceSettings from './features/sources/SourceSettings'
 import AuditLog from './features/admin/AuditLog'
 import HotspotFeed from './features/hotspots/HotspotFeed'
-
-type Page = 'entry' | 'sources' | 'contents' | 'overview' | 'hotspots' | 'workflows' | 'products' | 'agents' | 'logs' | 'settings'
-const menu: { key: Page; label: string; mark: string }[] = [
-  { key: 'overview', label: '总览', mark: '◫' },
-  { key: 'hotspots', label: '热点信息大厅', mark: '⌁' },
-  { key: 'entry', label: '工作流入口', mark: '↗' },
-  { key: 'workflows', label: '工作流', mark: '◇' },
-  { key: 'products', label: '产品库', mark: '▣' },
-  { key: 'sources', label: '采集来源', mark: '◉' },
-  { key: 'contents', label: '内容创作', mark: '▤' },
-  { key: 'agents', label: 'Agent 配置', mark: '✳' },
-  { key: 'logs', label: '运行日志', mark: '≡' },
-  { key: 'settings', label: '成员与授权', mark: '⚙' },
-]
-const stages = ['发现内容', '分析热点', '选择产品', '生成内容', '设计素材', '确认保存']
+import WorkspaceHeader, { type Page } from './WorkspaceHeader'
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
@@ -37,7 +23,7 @@ function isFeedItem(item: Hotspot) {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('overview')
+  const [page, setPage] = useState<Page>('hotspots')
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [imageProduct, setImageProduct] = useState<Product | null>(null)
   const [user, setUser] = useState<User | null>(null)
@@ -47,7 +33,6 @@ export default function App() {
   const [hotspots, setHotspots] = useState<Hotspot[]>([])
   useEffect(() => {
     if (!user || page !== 'hotspots') return
-    void refreshHotspots()
     const timer = window.setInterval(() => { void refreshHotspots() }, 30000)
     return () => window.clearInterval(timer)
   }, [page, user?.id])
@@ -107,7 +92,7 @@ export default function App() {
     const expireSession = () => {
       setUser(null)
       setProducts([]); setHotspots([]); setWorkflows([]); setGroups([])
-      setEvents([]); setSelectedWorkflow(null); setPage('overview')
+      setEvents([]); setSelectedWorkflow(null); setPage('hotspots')
       setShowProductForm(false); setShowHotspotForm(false); setShowPasswordForm(false)
     }
     window.addEventListener('loom:unauthorized', expireSession)
@@ -148,20 +133,31 @@ export default function App() {
     try { await api.createHotspot({ ...hotspotDraft, source_url: hotspotDraft.source_url || null }); setHotspotDraft({ title: '', summary: '', content_type: 'article', source_url: '', industry: '3C' }); setShowHotspotForm(false); await refresh() }
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  async function startWorkflow(hotspotId: string) {
+  async function startWorkflow(hotspotId: string, topic?: TopicChoice) {
     setBusy(true)
-    try { const workflow = await api.createWorkflow(hotspotId); await refresh(); setSelectedWorkflow(workflow.id); setPage('workflows') }
-    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    try { const workflow = await api.createWorkflow(hotspotId, topic); await refresh(); setSelectedWorkflow(workflow.id); setPage('workflows') }
+    catch (e) {
+      if (topic) throw e
+      setError((e as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  function navigate(next: Page) {
+    // Login already loads the feed as part of the workspace refresh.
+    if (next === 'hotspots' && page !== next) void refreshHotspots()
+    setPage(next)
   }
 
   async function login(username: string, password: string) {
     const loggedIn = await api.login(username, password)
+    setPage('hotspots')
+    setSelectedWorkflow(null)
     setUser(loggedIn)
     await refresh()
   }
 
   async function logout() {
-    try { await api.logout() } finally { setUser(null); setProducts([]); setHotspots([]); setWorkflows([]); setGroups([]); setPage('overview') }
+    try { await api.logout() } finally { setUser(null); setProducts([]); setHotspots([]); setWorkflows([]); setGroups([]); setPage('hotspots') }
   }
 
   async function changePassword(event: React.FormEvent) {
@@ -171,27 +167,20 @@ export default function App() {
     finally { setBusy(false) }
   }
 
-  const visibleMenu = menu.filter(item => item.key !== 'settings' || user?.role === 'admin')
   if (authLoading) return <div className="auth-loading">正在检查登录状态…</div>
   if (!user) return <LoginScreen onLogin={login}/>
 
   return <div className="shell">
-    <Layout.Sider width={248} className="sidebar">
-      <div className="brand"><div className="brand-mark"><span></span><span></span><span></span></div><div><strong>loom</strong><small>CONTENT STUDIO</small></div></div>
-      <div className="workspace-label">工作空间 <span>01</span></div>
-      <Menu theme="dark" mode="inline" selectedKeys={[page]} items={visibleMenu.map(item => ({ key: item.key, label: item.label }))} onClick={({ key }) => setPage(key as Page)}/>
-      <div className="sidebar-bottom"><div className="sidebar-rule"/><p>当前阶段</p><strong>创作与版本管理</strong><small>模型连接由管理员配置</small></div>
-    </Layout.Sider>
+    <WorkspaceHeader page={page} user={user} connected={connected} onNavigate={navigate}
+      onPassword={() => setShowPasswordForm(true)} onLogout={() => void logout()} />
     <main className="main">
-      <header className="topbar"><div className="crumb">内容工作台 <span>/</span> {menu.find(x => x.key === page)?.label}</div><div className="top-actions"><span className={`connection ${connected ? 'online' : ''}`}><i/>{connected ? 'API 已连接' : 'API 未连接'}</span><span className="signed-user">{user.username}</span><Button className="text-link" onClick={() => setShowPasswordForm(true)}>修改密码</Button><Button className="ghost logout" onClick={() => void logout()}>退出</Button></div></header>
       {error && <div className="error-banner"><span>{error}</span><Button onClick={() => { setError(''); void refresh() }}>重试</Button></div>}
       <div className="content">
-        {page === 'overview' && <><div className="eyebrow">LOOM / OVERVIEW</div><div className="heading-row"><div><h1>让好内容<br/><em>开始流动。</em></h1><p className="lead">从种草灵感到可发布的内容，保持每一步都可看、可改、可追溯。</p></div><div className="edition">BUILD 001<span>工作台预览</span></div></div><div className="quick-grid"><Button className="quick-card dark" onClick={() => { setPage('hotspots'); setShowHotspotForm(true) }}><div className="quick-top"><span>01 / 从内容开始</span><b>↗</b></div><h2>添加一条灵感</h2><p>粘贴你找到的文章或视频，开始创建工作流。</p><div className="quick-foot">手动导入 · 立即可用</div></Button><Button className="quick-card" onClick={() => setPage('products')}><div className="quick-top"><span>02 / 准备产品</span><b>↗</b></div><h2>建立产品资料</h2><p>产品信息会成为后续推荐与创作的事实依据。</p><div className="quick-foot">已录入 {products.length} 个产品</div></Button></div><div className="section-title"><h3>流程概览</h3><span>从发现到定稿</span></div><Steps current={-1} items={stages.map(title => ({ title }))}/><div className="section-title lower"><h3>最近工作流</h3><Button className="text-link" onClick={() => setPage('workflows')}>查看全部 →</Button></div><WorkflowList workflows={workflows.slice(0, 3)} hotspots={hotspots} onOpen={id => { setSelectedWorkflow(id); setPage('workflows') }}/></>}
         {page === 'hotspots' && <>
           <PageHeading eyebrow="DISCOVERY / 01" title="热点信息大厅" intro="近期热门收录近 72 小时内发布的上榜图文，按采集时的榜单名次排列。"
             action={<Space><Button onClick={() => void refreshHotspots()}>刷新列表</Button><Button className="primary" onClick={() => setShowHotspotForm(true)}>＋ 添加内容</Button></Space>} />
           <HotspotFeed hotspots={hotspots} busy={busy} admin={user.role === 'admin'} onRefresh={refreshHotspots}
-            onCreate={['admin', 'creator'].includes(user.role) ? id => void startWorkflow(id) : undefined} />
+            onCreate={['admin', 'creator'].includes(user.role) ? startWorkflow : undefined} />
         </>}
         {page === 'entry' && <><PageHeading eyebrow="CREATE / 02" title="工作流入口" intro="提交你自己的参考素材，从这里开始创作。" />{['admin', 'creator'].includes(user.role) ? <WorkflowEntry onCreated={id => { void refresh().then(() => { setSelectedWorkflow(id); setPage('workflows') }) }} /> : <Alert type="info" title="当前账号没有创建工作流权限" />}</>}
         {page === 'workflows' && <><PageHeading eyebrow="WORKFLOWS / 02" title="工作流" intro="每一次创作都保留节点、版本和执行记录。"/>{selected ? <div className="workflow-detail"><Button className="back" onClick={() => setSelectedWorkflow(null)}>← 返回列表</Button><div className="detail-head"><div><span className="pill">{selected.current_step === 'completed' ? '成果已保存' : selected.current_step === 'drafting' ? '创作与确认' : '等待资料确认'}</span><h2>{selectedHotspot?.title || '未命名工作流'}</h2><p>工作流 ID · {selected.id.slice(0, 12)}</p></div></div><WorkspacePanel key={selected.id} workflowId={selected.id} onChange={() => { void refresh(); void api.events(selected.id).then(setEvents) }} /><Card title="工作流操作记录"><Timeline items={events.map(e => ({ content: <><strong>{e.title}</strong><p>{e.summary}</p><small>{formatDate(e.created_at)}</small></> }))} /></Card></div> : <WorkflowList workflows={workflows} hotspots={hotspots} onOpen={setSelectedWorkflow}/>}</>}

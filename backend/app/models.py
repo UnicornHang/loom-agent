@@ -78,6 +78,7 @@ class WorkflowWorkspace(Base):
     rights_confirmed: Mapped[bool] = mapped_column(default=False)
     product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"), nullable=True)
     product_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    topic_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ArtifactVersion(Base):
@@ -313,6 +314,7 @@ class Hotspot(Base):
     body: Mapped[str | None] = mapped_column(Text, deferred=True)
     image_urls: Mapped[list[str]] = mapped_column(JSON, default=list, deferred=True)
     image_positions: Mapped[list[int]] = mapped_column(JSON, default=list, deferred=True)
+    analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True, deferred=True)
     collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     industry: Mapped[str] = mapped_column(String(100), default="3C")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

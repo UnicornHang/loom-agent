@@ -58,6 +58,8 @@ def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_le
     if not policy or policy.daily_limit_micros <= 0 or config.get('budget', 0) <= 0: raise HTTPException(409, '请先配置每日预算和 Agent 单次预算')
     snapshot = {'configuration': config, 'connections': [{'id': c.id, 'name': c.name, 'base_url': c.base_url, 'model_name': c.model_name, 'encrypted_key': c.encrypted_key, 'options': c.options} for c in connections],
                 'material': workspace.material, 'industry': workflow.hotspot.industry, 'product': workspace.product_snapshot, 'user_id': user.id, 'tenant_id': user.tenant_id, 'step': workflow.current_step, 'kind': 'storyboard' if workflow.current_step == 'storyboarding' else 'script' if workflow.hotspot.content_type == 'video' else 'article'}
+    if workspace.topic_snapshot and agent_type == 'writer':
+        snapshot['topic'] = workspace.topic_snapshot
     if workflow.current_step == 'storyboarding':
         from app.models import ArtifactVersion
         script = db.scalar(select(ArtifactVersion).where(ArtifactVersion.workflow_id == workflow_id, ArtifactVersion.kind == 'script', ArtifactVersion.status == 'approved').order_by(ArtifactVersion.version.desc()).limit(1))

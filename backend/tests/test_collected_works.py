@@ -2,18 +2,12 @@ import asyncio
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import select
 
 from app.collectors.douyin_hot import CollectionError, DouyinHotAdapter
 from app.collectors.ifanr import IfanrAdapter
 from app.collectors.public_boards import BilibiliPopularAdapter
-from app.db import Base, get_db
-from app.main import app
 from app.models import Hotspot, User, CollectionRun, SourceConfiguration
-from app.security import hash_password
 from app.services.collection_scheduler import preflight, execute_collection, save_items
 
 
@@ -68,31 +62,6 @@ def test_cover_mirrors_and_metadata():
     assert video.author == '测评作者' and video.tags == ['数码'] and video.published_at
     assert video.metrics == {'view': 123, 'like': 0, 'reply': 6, 'share': 8, 'hot_value': 123}
     assert not video.material_available and not video.body and video.summary == '简介' * 30
-
-
-@pytest.fixture
-def store():
-    engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(engine, expire_on_commit=False)
-
-    def test_db():
-        with sessions() as db:
-            yield db
-
-    with sessions() as db:
-        db.add(User(username='test', role='admin', password_hash=hash_password('TestPassword123!')))
-        db.commit()
-    app.dependency_overrides[get_db] = test_db
-    client = TestClient(app)
-    try:
-        login = client.post('/api/v1/auth/login', json={'username': 'test', 'password': 'TestPassword123!'})
-        assert login.status_code == 200
-        yield sessions, client, {'X-CSRF-Token': client.cookies['loom_csrf']}
-    finally:
-        client.close()
-        app.dependency_overrides.pop(get_db)
-        engine.dispose()
 
 
 ARTICLE = """<div>第一段图文介绍，拍摄之前需要注意什么？</div>

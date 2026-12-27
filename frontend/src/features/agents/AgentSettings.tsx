@@ -47,7 +47,7 @@ function Editor({ agent }: { agent: string }) {
   async function versionAction(id: string, publish: boolean) {
     setBusy(true); setError(''); setNotice('')
     try {
-      if (publish) { await api.publishAgentConfig(agent, id, versions.find(v => v.status === 'published')?.id || null); setNotice('版本已发布；工作流执行引擎尚未接入此配置。') }
+      if (publish) { await api.publishAgentConfig(agent, id, versions.find(v => v.status === 'published')?.id || null); setNotice(agent === 'analyst' ? '版本已发布，可在图文详情的「AI 分析」中使用。' : '版本已发布。') }
       else { const result = await api.testAgentConfig(agent, id); setNotice(result.summary) }
       await refresh()
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }

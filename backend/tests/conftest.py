@@ -2,6 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from sqlalchemy import create_engine
+from app.models import User
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from app.db import Base, get_db
+from app.main import app
+from app.security import hash_password
 
 from app.collectors.ranked_articles import ITHomeDaily
 
@@ -28,3 +36,28 @@ def daily_board():
 
         return ITHomeDaily(httpx.MockTransport(request))
     return build
+
+
+@pytest.fixture
+def store():
+    engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+
+    def test_db():
+        with sessions() as db:
+            yield db
+
+    with sessions() as db:
+        db.add(User(username='test', role='admin', password_hash=hash_password('TestPassword123!')))
+        db.commit()
+    app.dependency_overrides[get_db] = test_db
+    client = TestClient(app)
+    try:
+        login = client.post('/api/v1/auth/login', json={'username': 'test', 'password': 'TestPassword123!'})
+        assert login.status_code == 200
+        yield sessions, client, {'X-CSRF-Token': client.cookies['loom_csrf']}
+    finally:
+        client.close()
+        app.dependency_overrides.pop(get_db)
+        engine.dispose()

@@ -41,7 +41,9 @@ def test_graph_produces_candidates_once_and_waits_for_human(monkeypatch):
         db.add(configuration); db.flush()
         db.add(WorkflowWorkspace(workflow_id=workflow.id, revision=1, rights_confirmed=True, material='用户确认有权使用的参考文章正文'))
         db.add(BudgetPolicy(tenant_id='demo', daily_limit_micros=10_000_000, currency='CNY'))
+        topic = {'title': '如何挑选通勤耳机', 'angle': '从日常通勤体验切入', 'format': '清单'}
         run = AgentRun(workflow_id=workflow.id, request_key='test-key', configuration_id=configuration.id, workspace_revision=1, snapshot={
+            'topic': {**topic, 'origin': 'analyst', 'analysis_id': 'internal'},
             'configuration': config, 'connections': [{'id': model.id, 'model_name': model.model_name, 'base_url': model.base_url, 'encrypted_key': model.encrypted_key, 'options': model.options}],
             'user_id': user.id, 'tenant_id': 'demo', 'industry': '3C', 'kind': 'article', 'material': '参考正文', 'product': None})
         db.add(run); db.commit(); run_id = run.id; workflow_id = workflow.id
@@ -54,6 +56,7 @@ def test_graph_produces_candidates_once_and_waits_for_human(monkeypatch):
     saver = InMemorySaver()
     runtime.execute(run_id, sessions, saver)
     assert '3C_METHOD' in calls[0][3][0]['content'] and 'CLOTHING_METHOD' not in calls[0][3][0]['content']
+    assert json.loads(calls[0][3][1]['content'])['topic'] == topic
     with sessions() as db:
         assert db.get(AgentRun, run_id).status == 'completed'
         artifacts = db.scalars(select(ArtifactVersion)).all()

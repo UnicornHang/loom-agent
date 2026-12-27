@@ -50,6 +50,7 @@ def get_workspace(workflow_id: str, db: Session = Depends(get_db), user: User = 
     if row is None: return {'revision': 0, 'material': '', 'rights_confirmed': False, 'product_id': None, 'product_snapshot': None, 'step': workflow.current_step}
     authorized_product(db, user, row)
     return {'revision': row.revision, 'material': row.material, 'rights_confirmed': row.rights_confirmed,
+            'topic': row.topic_snapshot,
             'product_id': row.product_id, 'product_snapshot': row.product_snapshot, 'step': workflow.current_step}
 
 class MaterialWrite(BaseModel):

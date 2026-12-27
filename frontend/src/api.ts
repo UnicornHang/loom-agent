@@ -11,7 +11,22 @@ export type Hotspot = {
     view?: number; like?: number; reply?: number; favorite?: number; share?: number; coin?: number; danmaku?: number
   }
 }
-export type HotspotDetail = Hotspot & { body: string | null; image_urls: string[]; image_positions: number[] }
+export type HotspotDetail = Hotspot & { body: string | null; image_urls: string[]; image_positions: number[]; source_version: string }
+export type Topic = { title: string; angle: string; format: string }
+export type TopicChoice = { source_version: string; analysis_id: string | null; index: number }
+export type HotspotAnalysis = {
+  status: 'idle' | 'running' | 'ready'
+  source_version: string
+  analysis_id: string | null
+  blocked_reason: string | null
+  analyzed_at?: string
+  agent_version?: number
+  topics: Topic[]
+  report: null | {
+    category: string; summary: string; hook: string; evidence: string; audience: string
+    structure: string; value: string; risk: string
+  }
+}
 export type Workflow = { id: string; hotspot_id: string; status: string; current_step: string; created_at: string }
 export type AgentEvent = { id: string; sequence: number; agent_type: string; event_type: string; title: string; summary: string; created_at: string }
 
@@ -102,12 +117,16 @@ export const api = {
   assignProductGroup: (productId: string, group_id: string) => request<Product>(`/products/${productId}/group`, { method: 'PATCH', body: JSON.stringify({ group_id }) }),
   hotspots: (feedOnly = false) => request<Hotspot[]>(feedOnly ? '/hotspots?feed_only=true' : '/hotspots'),
   hotspot: (id: string) => request<HotspotDetail>(`/hotspots/${id}`),
+  hotspotAnalysis: (id: string) => request<HotspotAnalysis>(`/hotspots/${id}/analysis`),
+  analyzeHotspot: (id: string, source_version: string) => request<HotspotAnalysis>(`/hotspots/${id}/analysis`, {
+    method: 'POST', body: JSON.stringify({ source_version, rights_confirmed: true }),
+  }),
   importNotes: (notes: unknown[]) => request<{ inserted: number; updated: number }>('/hotspots/xiaohongshu/import', {
     method: 'POST', body: JSON.stringify(notes),
   }),
   createHotspot: (data: { title: string; summary: string; content_type: Hotspot['content_type']; source_url: string | null; industry: string }) => request<Hotspot>('/hotspots', { method: 'POST', body: JSON.stringify(data) }),
   workflows: () => request<Workflow[]>('/workflows'),
-  createWorkflow: (hotspot_id: string) => request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify({ hotspot_id }) }),
+  createWorkflow: (hotspot_id: string, topic?: TopicChoice) => request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify({ hotspot_id, topic }) }),
   events: (id: string) => request<AgentEvent[]>(`/workflows/${id}/events`),
 }
 
@@ -118,7 +137,7 @@ export type AgentConfig = {
   skills: { name: string; version: string; content: string; source_version_id?: string | null }[]; allowed_tools: string[];
 }
 export type AgentConfigVersion = { id: string; agent_type: string; version: number; status: string; configuration: AgentConfig; created_at: string }
-export type Workspace = { revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string }
+export type Workspace = { revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string; topic?: (Topic & { origin: 'analyst' | 'template' }) | null }
 export type Artifact = { id: string; workflow_id: string; version: number; kind: string; title: string; units: { id: string; text: string; image_description: string; shot_size?: string; camera_movement?: string; composition?: string; duration_seconds?: number; image_asset_id?: string | null }[]; status: string; origin: string; content_hash: string; created_at: string; review_status?: string; findings?: { unit_id: string; excerpt: string; reason: string; suggestion: string }[] }
 export type AgentRun = { id: string; workflow_id: string; configuration_id: string; workspace_revision: number; status: string; error: string; created_at: string }
 export type SourceInput = { name: string; adapter: string; industry: string; keywords: string[]; interval_minutes: number; enabled: boolean; authorization_note: string; revision: number }

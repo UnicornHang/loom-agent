@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -109,14 +110,31 @@ class HotspotRead(HotspotCreate):
                 and recent_ranked(self.published_at, self.source_metrics.get('rank'), datetime.now(timezone.utc)))
 
 
+def article_version(title: str, body: str | None) -> str:
+    return hashlib.sha256((title + '\0' + (body or '')).encode()).hexdigest()
+
+
 class HotspotDetail(HotspotRead):
     body: str | None = None
     image_urls: list[str]
     image_positions: list[int]
 
+    @computed_field
+    @property
+    def source_version(self) -> str:
+        return article_version(self.title, self.body)
+
+
+class TopicChoice(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    source_version: str = Field(pattern='^[0-9a-f]{64}$')
+    analysis_id: str | None = Field(default=None, pattern='^[0-9a-f]{32}$')
+    index: int = Field(strict=True, ge=0, le=2)
+
 
 class WorkflowCreate(BaseModel):
     hotspot_id: str
+    topic: TopicChoice | None = None
 
 
 class WorkflowRead(BaseModel):

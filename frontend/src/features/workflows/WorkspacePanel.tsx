@@ -66,6 +66,12 @@ export default function WorkspacePanel({ workflowId, onChange }: { workflowId: s
   const pending = runs.some(r => r.status === 'queued' || r.status === 'running')
   return <Space orientation="vertical" style={{ width: '100%', marginBottom: 24 }}>
     {error && <Alert type="error" title={error} />}
+    {state.topic && <Card title="已选创作方向" extra={state.topic.origin === 'analyst' ? 'AI 选题' : '本地模板'}>
+      <Typography.Text type="secondary">{state.topic.format}</Typography.Text>
+      <Typography.Title level={5}>{state.topic.title}</Typography.Title>
+      <Typography.Paragraph>{state.topic.angle}</Typography.Paragraph>
+      <Typography.Text type="secondary">写作时将参考此方向，产品事实仍以已确认的资料为准。</Typography.Text>
+    </Card>}
     <Card title="参考素材确认">
       <Typography.Paragraph>{state.step === 'material_review' && state.material
         ? '已填入创建工作流时采集的正文。请核对内容并确认使用权限，配图不会自动用于创作。'
