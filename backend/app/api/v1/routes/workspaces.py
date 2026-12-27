@@ -47,9 +47,9 @@ def event(db, workflow, title, summary):
 def get_workspace(workflow_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     workflow = require_workflow(workflow_id, db, user)
     row = db.get(WorkflowWorkspace, workflow_id)
-    if row is None: return {'revision': 0, 'material': '', 'rights_confirmed': False, 'product_id': None, 'product_snapshot': None, 'step': workflow.current_step}
+    if row is None: return {'content_type': workflow.hotspot.content_type, 'revision': 0, 'material': '', 'rights_confirmed': False, 'product_id': None, 'product_snapshot': None, 'step': workflow.current_step}
     authorized_product(db, user, row)
-    return {'revision': row.revision, 'material': row.material, 'rights_confirmed': row.rights_confirmed,
+    return {'content_type': workflow.hotspot.content_type, 'revision': row.revision, 'material': row.material, 'rights_confirmed': row.rights_confirmed,
             'topic': row.topic_snapshot,
             'product_id': row.product_id, 'product_snapshot': row.product_snapshot, 'step': workflow.current_step}
 
@@ -201,6 +201,50 @@ def contents(db: Session = Depends(get_db), user: User = Depends(current_user)):
         rows.append(artifact_read(artifact, db))
     return rows
 
+class ArticleEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    title: str = Field(min_length=1, max_length=300)
+    units: list[Unit] = Field(min_length=1, max_length=100)
+
+
+@router.post('/contents/{artifact_id}/versions', status_code=201, dependencies=[Depends(require_csrf)])
+def revise_article(artifact_id: str, payload: ArticleEdit, db: Session = Depends(get_db),
+                   user: User = Depends(require_roles('admin', 'creator'))):
+    original = db.get(ArtifactVersion, artifact_id)
+    if not original or original.status != 'saved' or original.kind != 'article':
+        raise HTTPException(404, '已保存的文章不存在')
+    workflow, row = editable(db, original.workflow_id, user)
+    authorized_product(db, user, row)
+    latest = db.scalar(select(ArtifactVersion.id).where(
+        ArtifactVersion.workflow_id == workflow.id, ArtifactVersion.kind == 'article',
+        ArtifactVersion.status == 'saved').order_by(ArtifactVersion.version.desc()).limit(1))
+    if workflow.current_step != 'completed' or latest != original.id:
+        raise HTTPException(409, '文章已有新版本，请保留本次修改并刷新后再编辑')
+    title = payload.title.strip()
+    if not title or len({unit.id for unit in payload.units}) != len(payload.units):
+        raise HTTPException(422, '标题不能为空，段落标识不能重复')
+    images = {u['id']: u.get('image_asset_id') for u in original.units}
+    units = [unit.model_dump() for unit in payload.units]
+    for unit in units:
+        if unit['image_asset_id'] != images.get(unit['id']):
+            raise HTTPException(422, '不能更换原段落的配图引用')
+        if unit['image_description'] and not unit['image_asset_id']:
+            raise HTTPException(422, '纯文字段落不能添加未上传的配图')
+    if title == original.title and units == original.units:
+        raise HTTPException(422, '文章内容没有修改')
+    version = db.scalar(select(func.max(ArtifactVersion.version)).where(
+        ArtifactVersion.workflow_id == workflow.id)) + 1
+    digest = hashlib.sha256(json.dumps({'title': title, 'units': units}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    row.revision += 1
+    article = ArtifactVersion(workflow_id=workflow.id, version=version, workspace_revision=row.revision,
+                              kind='article', title=title, units=units, content_hash=digest,
+                              origin='manual', status='saved')
+    db.add(article)
+    event(db, workflow, '文章已修订', f'由 v{original.version} 保存为 v{version}，新版本未审核。')
+    db.commit()
+    return artifact_read(article, db)
+
+
 @router.get('/contents/{artifact_id}/download')
 def download(artifact_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     artifact = db.get(ArtifactVersion, artifact_id)
@@ -209,7 +253,7 @@ def download(artifact_id: str, db: Session = Depends(get_db), user: User = Depen
     authorized_product(db, user, workspace(db, db.get(Workflow, artifact.workflow_id)))
     if artifact.status != 'saved': raise HTTPException(409, '请先确认保存成果')
     text = '# ' + artifact.title + '\n\n> 审核状态：' + review_state(db, artifact)[0] + '\n> 内容来源：' + ('Agent 生成' if artifact.origin == 'agent' else '人工编辑') + '\n\n'
-    text += '\n\n'.join(u['text'] + ('\n\n[图片占位：' + u['image_description'] + ']' if u['image_description'] else '') + (f"\n\n景别：{u.get('shot_size', '')}；运镜：{u.get('camera_movement', '')}；构图：{u.get('composition', '')}；时长：{u.get('duration_seconds', 0)}秒" if artifact.kind == 'storyboard' else '') for u in artifact.units)
+    text += '\n\n'.join(u['text'] + ('\n\n[图片占位：' + u['image_description'] + ']' if u.get('image_description') else '') + (f"\n\n景别：{u.get('shot_size', '')}；运镜：{u.get('camera_movement', '')}；构图：{u.get('composition', '')}；时长：{u.get('duration_seconds', 0)}秒" if artifact.kind == 'storyboard' else '') for u in artifact.units)
     image_ids = list(dict.fromkeys(u['image_asset_id'] for u in artifact.units if u.get('image_asset_id')))
     if image_ids:
         from io import BytesIO

@@ -49,7 +49,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/login') {
       window.dispatchEvent(new Event('loom:unauthorized'))
-      if (window.location.pathname !== '/login') window.location.replace('/login')
+      if (window.location.pathname !== '/login') window.location.replace('/login?next=' + encodeURIComponent(window.location.pathname))
     }
     const body = await response.json().catch(() => ({}))
     const detail = typeof body.detail === 'string' ? body.detail : Array.isArray(body.detail) ? body.detail.map((item: { msg: string }) => item.msg).join('；') : undefined
@@ -78,13 +78,13 @@ export const api = {
   saveSource: (data: SourceInput, id?: string) => request<SourceConfig>(`/sources${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
   sourceRuns: (id: string) => request<CollectionRun[]>(`/sources/${id}/runs`),
   runSource: (id: string) => request(`/sources/${id}/run`, { method: 'POST' }),
-  startAgentRun: (id: string, revision: number, key: string, edit?: { artifact_id: string; unit_id?: string; instruction?: string; operation?: 'review' }) => request<AgentRun>(`/workflows/${id}/agent-runs`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify({ revision, ...edit }) }),
+  startAgentRun: (id: string, revision: number, key: string, edit?: { artifact_id: string; unit_id?: string; instruction?: string; operation?: 'review' } | { operation: 'quick'; source?: { revision: number; material: string; rights_confirmed: true } }) => request<AgentRun>(`/workflows/${id}/agent-runs`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify({ revision, ...edit }) }),
   agentRuns: (id: string) => request<AgentRun[]>(`/workflows/${id}/agent-runs`),
   runEvents: (id: string) => request<{ id: string; sequence: number; kind: string; summary: string; created_at: string }[]>(`/agent-runs/${id}/events`),
   budget: () => request<{ daily_limit: number; currency: string }>('/budget'),
   saveBudget: (data: { daily_limit: number; currency: string }) => request('/budget', { method: 'PUT', body: JSON.stringify(data) }),
   usage: () => request<{ id: string; day: string; amount: number; status: string }[]>('/budget/usage'),
-  testAgentConfig: (agent: string, id: string) => request<{ succeeded: boolean; summary: string }>(`/agent-configs/${agent}/${id}/test`, { method: 'POST' }),
+  testAgentConfig: (agent: string, id: string, sample: string, industry: string) => request<{ succeeded: boolean; summary: string; outputs: { model: string; text: string }[] }>(`/agent-configs/${agent}/${id}/test`, { method: 'POST', body: JSON.stringify({ sample, industry }) }),
   publishAgentConfig: (agent: string, id: string, expected_active_id: string | null) => request(`/agent-configs/${agent}/${id}/publish`, { method: 'POST', body: JSON.stringify({ expected_active_id }) }),
   workspace: (id: string) => request<Workspace>(`/workflows/${id}/workspace`),
   setMaterial: (id: string, revision: number, material: string) => request(`/workflows/${id}/material`, { method: 'PUT', body: JSON.stringify({ revision, material, rights_confirmed: true }) }),
@@ -93,10 +93,11 @@ export const api = {
   saveDraft: (id: string, revision: number, title: string, units: Artifact['units']) => request<Artifact>(`/workflows/${id}/artifacts`, { method: 'POST', body: JSON.stringify({ revision, title, units }) }),
   finalize: (id: string, revision: number, artifact_id: string) => request(`/workflows/${id}/finalize`, { method: 'POST', body: JSON.stringify({ revision, artifact_id }) }),
   contents: () => request<Artifact[]>('/contents'),
+  reviseArticle: (id: string, title: string, units: Artifact['units']) => request<Artifact>(`/contents/${id}/versions`, { method: 'POST', body: JSON.stringify({ title, units }) }),
   agentVersions: (agent: string) => request<AgentConfigVersion[]>(`/agent-configs/${agent}`),
   agentTests: (agent: string, id: string) => request<{ id: string; created_at: string; succeeded: boolean; summary: string }[]>(`/agent-configs/${agent}/${id}/tests`),
-  saveAgentConfig: (agent: string, base_version: number, configuration: AgentConfig) => request<AgentConfigVersion>(`/agent-configs/${agent}`, { method: 'POST', body: JSON.stringify({ base_version, configuration }) }),
-  validateAgentConfig: (agent: string, configuration: AgentConfig) => request<{ valid: boolean; errors: string[]; preview: string }>(`/agent-configs/${agent}/validate`, { method: 'POST', body: JSON.stringify(configuration) }),
+  saveAgentConfig: (agent: string, base_version: number, configuration: AgentConfig, publish: boolean, expected_active_id: string | null) => request<AgentConfigVersion>(`/agent-configs/${agent}`, { method: 'POST', body: JSON.stringify({ base_version, configuration, publish, expected_active_id }) }),
+  validateAgentConfig: (agent: string, configuration: AgentConfig, industry = "", editing = false) => request<{ valid: boolean; errors: string[]; preview: string; system_prompt: string; warnings: string[] }>(`/agent-configs/${agent}/validate?${new URLSearchParams({ industry, editing: String(editing) })}`, { method: 'POST', body: JSON.stringify(configuration) }),
   testModelConnection: (row: ModelConnection) => request<{ elapsed_ms: number; dimensions: number | null }>(`/model-connections/${row.id}/test`, { method: "POST", body: JSON.stringify({ revision: row.revision }) }),
   modelConnections: () => request<ModelConnection[]>('/model-connections'),
   saveModelConnection: (data: ModelConnectionInput, id?: string) => request<ModelConnection>(`/model-connections${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
@@ -139,7 +140,7 @@ export type AgentConfig = {
   skills: { name: string; version: string; content: string; source_version_id?: string | null }[]; allowed_tools: string[];
 }
 export type AgentConfigVersion = { id: string; agent_type: string; version: number; status: string; configuration: AgentConfig; created_at: string }
-export type Workspace = { revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string; topic?: (Topic & { origin: 'analyst' | 'template' }) | null }
+export type Workspace = { content_type: string; revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string; topic?: (Topic & { origin: 'analyst' | 'template' }) | null }
 export type Artifact = { id: string; workflow_id: string; version: number; kind: string; title: string; units: { id: string; text: string; image_description: string; shot_size?: string; camera_movement?: string; composition?: string; duration_seconds?: number; image_asset_id?: string | null }[]; status: string; origin: string; content_hash: string; created_at: string; review_status?: string; findings?: { unit_id: string; excerpt: string; reason: string; suggestion: string }[] }
 export type AgentRun = { id: string; workflow_id: string; configuration_id: string; workspace_revision: number; status: string; error: string; created_at: string }
 export type SourceInput = { name: string; adapter: string; industry: string; keywords: string[]; interval_minutes: number; enabled: boolean; authorization_note: string; revision: number }

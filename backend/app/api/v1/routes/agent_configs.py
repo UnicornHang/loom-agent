@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import AgentConfiguration, ModelConnection, User, ConfigurationTest, SkillVersion
 from app.services import model_gateway
+from app.agents.prompts import DRAFT_AGENTS, system_prompt
 from app.services.model_secrets import cipher
 from app.services.model_budget import reserve, settle
 from app.services.audit import record
@@ -46,6 +47,8 @@ class Configuration(BaseModel):
     allowed_tools: list[Literal['search_authorized_products', 'get_product_evidence', 'get_hotspot_material', 'read_allowed_asset', 'create_image_candidate', 'check_claims', 'save_draft_candidate']] = Field(default_factory=list)
 
 class Write(BaseModel):
+    publish: bool = False
+    expected_active_id: str | None = None
     base_version: int = Field(ge=0)
     configuration: Configuration
 
@@ -87,25 +90,55 @@ def versions(agent_type: AgentType, db: Session = Depends(get_db), user: User = 
     return db.scalars(history(db, user, agent_type).order_by(AgentConfiguration.version.desc())).all()
 
 @router.post('/{agent_type}/validate')
-def validate(agent_type: AgentType, payload: Configuration, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
+def validate(agent_type: AgentType, payload: Configuration, industry: str = '', editing: bool = False,
+             db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
+    resolve_skills(agent_type, payload, db, user)
     errors = check(payload, db, user)
     preview = re.sub(r'\{\{\s*(\w+)\s*\}\}', lambda m: payload.variables.get(m[1], m[0]), payload.prompt)
-    return {'valid': not errors, 'errors': errors, 'preview': preview, 'scope': 'configuration_only'}
+    from app.models import BudgetPolicy
+    policy = db.get(BudgetPolicy, user.tenant_id)
+    warnings = []
+    if not policy or not policy.daily_limit_micros:
+        warnings.append('请先在「预算与用量」设置每日预算')
+    if payload.allowed_tools:
+        warnings.append('工具执行暂未接入，真实测试前请清空白名单')
+    for model_id in (payload.primary_model_id, payload.fallback_model_id):
+        model = db.get(ModelConnection, model_id) if model_id else None
+        if model and model.tenant_id == user.tenant_id:
+            if not all(model.options.get(k, 0) > 0 for k in ('input_price', 'output_price')):
+                warnings.append(f'{model.name} 需要配置输入和输出价格')
+            if policy and model.options.get('currency', 'CNY') != policy.currency:
+                warnings.append(f'{model.name} 计价币种与团队预算不一致')
+    full = system_prompt(agent_type, payload.model_dump(), industry.strip(),
+                         editing=editing and agent_type in DRAFT_AGENTS.values())
+    return {'valid': not errors, 'errors': errors, 'preview': preview, 'scope': 'configuration_only',
+            'system_prompt': full, 'warnings': warnings}
 
-@router.post('/{agent_type}', response_model=Read, status_code=201, dependencies=[Depends(require_csrf)])
-def save(agent_type: AgentType, payload: Write, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
-    for s in payload.configuration.skills:
+
+def resolve_skills(agent_type, configuration, db, user):
+    for s in configuration.skills:
         if s.source_version_id:
             version = db.get(SkillVersion, s.source_version_id)
             if not version or version.tenant_id != user.tenant_id or version.status != 'published': raise HTTPException(422, '引用的 Skill 版本不存在或未发布')
             if agent_type not in version.manifest['agents']: raise HTTPException(422, 'Skill 不适用于当前 Agent')
             s.name = version.manifest['name']; s.version = str(version.version); s.content = version.content; s.industries = version.manifest['industries']
+
+@router.post('/{agent_type}', response_model=Read, status_code=201, dependencies=[Depends(require_csrf)])
+def save(agent_type: AgentType, payload: Write, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
+    if payload.publish:
+        tenant_lock(db, user.tenant_id, 'agent-publication')
+    resolve_skills(agent_type, payload.configuration, db, user)
     latest = db.scalar(history(db, user, agent_type).with_only_columns(func.max(AgentConfiguration.version))) or 0
     if payload.base_version != latest: raise HTTPException(409, '配置已更新，请刷新后重试')
     row = AgentConfiguration(tenant_id=user.tenant_id, agent_type=agent_type, version=latest + 1, configuration=payload.configuration.model_dump())
     db.add(row)
-    record(db, user, 'agent.draft_saved', agent_type, f'创建配置草稿 v{latest + 1}')
-    try: db.commit()
+    try:
+        db.flush()
+        if payload.publish:
+            activate(db, user, row, payload.expected_active_id)
+        else:
+            record(db, user, 'agent.draft_saved', agent_type, f'创建配置草稿 v{latest + 1}')
+        db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, '配置已更新，请刷新后重试') from None
@@ -124,8 +157,13 @@ def fingerprint(config, connections):
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+class TestInput(BaseModel):
+    sample: str = Field(default='', max_length=8000)
+    industry: str = Field(default='', max_length=100)
+
+
 @router.post('/{agent_type}/{version_id}/test', dependencies=[Depends(require_csrf)])
-def test_configuration(agent_type: AgentType, version_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
+def test_configuration(agent_type: AgentType, version_id: str, payload: TestInput | None = None, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
     row = selected(db, user, agent_type, version_id)
     config = Configuration.model_validate(row.configuration)
     errors = check(config, db, user)
@@ -137,14 +175,19 @@ def test_configuration(agent_type: AgentType, version_id: str, db: Session = Dep
     prompt = re.sub(r'\{\{\s*(\w+)\s*\}\}', lambda m: config.variables[m[1]], config.prompt)
     skills = '\n\n'.join(re.sub(r'\{\{\s*(\w+)\s*\}\}', lambda m: config.variables[m[1]], s.content) for s in config.skills)
     messages = [{'role': 'system', 'content': prompt + '\n\n' + skills}, {'role': 'user', 'content': '这是配置连通性测试，请简短确认已收到，不调用工具。'}]
+    sample = payload.sample.strip() if payload else ''
+    if sample:
+        messages = [{'role': 'system', 'content': system_prompt(agent_type, row.configuration, payload.industry.strip())},
+                    {'role': 'user', 'content': sample}]
+    outputs = []
     # Each configured model must succeed independently, including the fallback.
     test = ConfigurationTest(configuration_id=row.id, fingerprint=expected, succeeded=False, summary='测试已开始，尚未完成')
     db.add(test)
     db.flush()
     test_id = test.id
     for connection in connections:
-        limit = min(config.max_tokens, 512)
-        reservation = reserve(db, user.tenant_id, connection, messages, limit, config.budget / len(connections))
+        limit = config.max_tokens if sample else min(config.max_tokens, 512)
+        reservation = reserve(db, user.tenant_id, connection, messages, limit, config.budget / len(connections) if config.budget else None)
         # Persist the reservation before making an external, potentially billable call.
         reservation_id = reservation.id
         db.commit()
@@ -160,13 +203,14 @@ def test_configuration(agent_type: AgentType, version_id: str, db: Session = Dep
             db.commit()
             raise HTTPException(502, summary) from None
         reservation = db.get(type(reservation), reservation_id)
+        outputs.append({'model': connection.name, 'text': result['text']})
         settle(reservation, result['usage'], connection.options)
         db.commit()
     test = db.get(ConfigurationTest, test_id)
     test.succeeded = True
     test.summary = '所选主备文本模型均完成真实响应测试；未执行业务工作流或工具。'
     db.commit()
-    return {'id': test.id, 'succeeded': True, 'summary': test.summary}
+    return {'id': test.id, 'succeeded': True, 'summary': test.summary, 'outputs': outputs}
 
 
 @router.get('/{agent_type}/{version_id}/tests')
@@ -181,21 +225,39 @@ class Publish(BaseModel):
 @router.post('/{agent_type}/{version_id}/publish', response_model=Read, dependencies=[Depends(require_csrf)])
 def publish(agent_type: AgentType, version_id: str, payload: Publish, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
     tenant_lock(db, user.tenant_id, 'agent-publication')
-    # Serialize publication per tenant using its shared budget row, not an individual administrator.
-    from app.models import BudgetPolicy
-    db.scalar(select(BudgetPolicy).where(BudgetPolicy.tenant_id == user.tenant_id).with_for_update())
     row = selected(db, user, agent_type, version_id)
-    active = db.scalar(history(db, user, agent_type).where(AgentConfiguration.status == 'published'))
-    if (active.id if active else None) != payload.expected_active_id: raise HTTPException(409, '生效版本已变化，请刷新')
-    errors = check(Configuration.model_validate(row.configuration), db, user)
-    if errors: raise HTTPException(422, '；'.join(errors))
-    connections = [db.get(ModelConnection, i) for i in [row.configuration.get('primary_model_id'), row.configuration.get('fallback_model_id')] if i]
-    fp = fingerprint(row.configuration, connections)
-    passed = db.scalar(select(ConfigurationTest.id).where(ConfigurationTest.configuration_id == row.id, ConfigurationTest.fingerprint == fp, ConfigurationTest.succeeded == True).limit(1))
-    if not passed: raise HTTPException(409, '当前配置或连接尚未通过真实测试，请先测试此版本')
-    if active: active.status = 'retired'
-    row.status = 'published'
-    record(db, user, 'agent.published', row.id, f'{agent_type} 生效版本切换为 v{row.version}')
+    activate(db, user, row, payload.expected_active_id)
     db.commit()
     db.refresh(row)
     return row
+
+
+def activate(db, user, row, expected_active_id):
+    active = db.scalar(history(db, user, row.agent_type).where(AgentConfiguration.status == 'published'))
+    if (active.id if active else None) != expected_active_id:
+        raise HTTPException(409, '生效版本已变化，请刷新')
+    config = Configuration.model_validate(row.configuration)
+    errors = check(config, db, user)
+    if config.allowed_tools:
+        errors.append('工具执行尚未接入，请清空工具白名单')
+    if errors:
+        raise HTTPException(422, '；'.join(errors))
+    connections = [db.get(ModelConnection, i) for i in (config.primary_model_id, config.fallback_model_id) if i]
+    row.published_fingerprint = fingerprint(row.configuration, connections)
+    if active and active.id != row.id:
+        active.status = 'retired'
+    row.status = 'published'
+    record(db, user, 'agent.published', row.id, f'{row.agent_type} 生效版本切换为 v{row.version}')
+
+
+def require_current_connections(db, row, connections):
+    current = fingerprint(row.configuration, connections)
+    if row.published_fingerprint:
+        matches = row.published_fingerprint == current
+    else:
+        # Versions published before migration 0021 used a successful test as their binding.
+        matches = db.scalar(select(ConfigurationTest.id).where(
+            ConfigurationTest.configuration_id == row.id, ConfigurationTest.succeeded.is_(True),
+            ConfigurationTest.fingerprint == current).limit(1))
+    if not matches:
+        raise HTTPException(409, '模型连接已变化，请核对连接后重新发布 Agent')

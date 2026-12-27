@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from fastapi import HTTPException
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
@@ -162,3 +163,129 @@ def test_permissions_budget_and_inflight_guard(store, article, configured):
     assert client.get(url).status_code == 403
     assert client.post(url, headers=csrf, json=payload).status_code == 403
     assert configured == []
+
+
+def test_direct_publish_without_trial(store, configured):
+    sessions, client, headers = store
+    path = '/api/v1/agent-configs/analyst'
+    original = client.get(path).json()[0]
+    config = {**original['configuration'], 'budget': 0}
+    body = dict(base_version=original['version'], configuration=config,
+                publish=True, expected_active_id=original['id'])
+    invalid = {**body, 'configuration': {**config, 'prompt': ''}}
+    assert client.post(path, json=invalid, headers=headers).status_code == 422
+    assert len(client.get(path).json()) == 1
+    response = client.post(path, json=body, headers=headers)
+    assert response.status_code == 201
+    published = response.json()
+    assert published['status'] == 'published'
+    assert client.get(path + '/' + published['id'] + '/tests').json() == []
+    assert client.get('/api/v1/budget/usage').json() == []
+    assert client.post(path, json={**body, 'base_version': published['version']}, headers=headers).status_code == 409
+    assert len(client.get(path).json()) == 2
+    with sessions() as db:
+        row, active, model = analysis.analyst(db, 'demo')
+        assert row.id == published['id'] and active.budget == 0
+        model.model_name = 'changed'
+        db.commit()
+        with pytest.raises(HTTPException, match='重新发布'):
+            analysis.analyst(db, 'demo')
+    assert client.post(path + '/' + original['id'] + '/publish',
+                       json={'expected_active_id': published['id']}, headers=headers).status_code == 200
+
+
+def test_trial_is_optional_and_daily_limit_still_applies(store, configured, monkeypatch):
+    from app.api.v1.routes import agent_configs
+    sessions, client, headers = store
+    monkeypatch.setattr(agent_configs, 'cipher', analysis.cipher)
+    path = '/api/v1/agent-configs/analyst'
+    original = client.get(path).json()[0]
+    payload = dict(base_version=original['version'], configuration={**original['configuration'], 'budget': 0},
+                   publish=True, expected_active_id=original['id'])
+    response = client.post(path, json=payload, headers=headers)
+    assert response.status_code == 201 and not configured
+    test_path = path + '/' + response.json()['id'] + '/test'
+    data = {'sample': '示例正文', 'industry': '3C'}
+    result = client.post(test_path, json=data, headers=headers)
+    assert result.status_code == 200 and json.loads(result.json()['outputs'][0]['text']) == REPORT
+    assert configured[0][3][1]['content'] == '示例正文'
+    assert 'topics' in configured[0][3][0]['content']
+    with sessions() as db:
+        db.get(BudgetPolicy, 'demo').daily_limit_micros = 1
+        db.commit()
+    blocked = client.post(test_path, json=data, headers=headers)
+    assert blocked.status_code == 409 and '每日' in blocked.text and len(configured) == 1
+
+
+@pytest.mark.parametrize('interrupt_save', [False, True])
+def test_quick_article_to_download(store, article, configured, monkeypatch, interrupt_save):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from app.agents import runtime
+    from app.models import OutboxTask
+    sessions, client, headers = store
+    created = client.post('/api/v1/workflows', json={'hotspot_id': article[0]}, headers=headers)
+    base = '/api/v1/workflows/' + created.json()['id']
+    assert client.get(base + '/workspace').json()['content_type'] == 'article'
+    request_headers = {**headers, 'Idempotency-Key': 'quick-first-article'}
+    data = {'revision': 0, 'operation': 'quick'}
+    assert client.post(base + '/agent-runs', json=data, headers=request_headers).status_code == 422
+    data['source'] = {'revision': 0, 'material': BODY, 'rights_confirmed': True}
+    response = client.post(base + '/agent-runs', json=data, headers=request_headers)
+    assert response.status_code == 202, response.text
+    run_id = response.json()['id']
+    assert client.post(base + '/agent-runs', json=data, headers=request_headers).json()['id'] == run_id
+    with sessions() as db:
+        assert db.scalar(select(OutboxTask)).run_id == run_id
+    calls = []
+    def complete(*args):
+        calls.append(args)
+        return {'text': '通勤选耳机，先看看自己的日常路线\n\n选择耳机可以先想一想自己的通勤路线，步行和地铁的需求不同。\n试戴后再做决定。',
+                'usage': {'prompt_tokens': 80, 'completion_tokens': 60}}
+    monkeypatch.setattr(runtime, 'cipher', analysis.cipher)
+    monkeypatch.setattr(runtime.model_gateway, 'complete', complete)
+    saver = InMemorySaver()
+    if interrupt_save:
+        from sqlalchemy import event
+        from app.models import ArtifactVersion
+        def fail_save(*args):
+            raise RuntimeError('simulated write failure')
+        event.listen(ArtifactVersion, 'before_insert', fail_save)
+        try:
+            runtime.execute(run_id, sessions, saver)
+        finally:
+            event.remove(ArtifactVersion, 'before_insert', fail_save)
+        assert client.get(base + '/agent-runs').json()[0]['status'] == 'failed'
+        assert client.get(base + '/artifacts').json() == []
+        runtime.execute(run_id, sessions, saver, recover_draft=True)
+    else:
+        runtime.execute(run_id, sessions, saver)
+    runtime.execute(run_id, sessions, saver, recover_draft=True)
+    status = client.get(base + '/agent-runs').json()[0]
+    assert status['status'] == 'completed', status
+    assert len(calls) == 1 and '快速成稿' in calls[0][3][0]['content']
+    assert json.loads(calls[0][3][1]['content']) == {'material': BODY, 'product': None}
+    drafts = client.get(base + '/artifacts').json()
+    assert len(drafts) == 1 and len(drafts[0]['units']) == 2
+    assert not any(u['image_description'] for u in drafts[0]['units'])
+    revision = client.get(base + '/workspace').json()['revision']
+    assert client.post(base + '/finalize', headers=headers, json={'revision': revision, 'artifact_id': drafts[0]['id']}).status_code == 200
+    saved = client.get('/api/v1/contents').json()[0]
+    assert saved['id'] == drafts[0]['id'] and saved['status'] == 'saved'
+    download = client.get('/api/v1/contents/' + saved['id'] + '/download')
+    assert download.status_code == 200 and '试戴后再做决定' in download.text
+    assert client.get('/api/v1/budget/usage').json()[0]['status'] == 'settled'
+
+
+def test_report_format_variations_keep_verbatim_evidence():
+    body = '连接设备，先确认\n设备兼容性。'
+    raw = {**REPORT, 'evidence': '“连接设备, 先确认设备兼容性。”',
+           'audience': ['通勤读者', '数码爱好者'], 'extra': 'ignore'}
+    report = analysis.parse_report('```json\n' + json.dumps(raw) + '\n```', body)
+    assert report.evidence == body and report.audience == '通勤读者；数码爱好者'
+    assert 'extra' not in report.model_dump()
+    with pytest.raises(analysis.AnalysisFormatError, match='正文中逐字定位'):
+        analysis.parse_report(json.dumps({**raw, 'evidence': '原文不存在的观点'}), body)
+    with pytest.raises(analysis.AnalysisFormatError, match='重复'):
+        analysis.parse_report(json.dumps({**raw, 'topics': [REPORT['topics'][0]] * 3}), body)
+    with pytest.raises(analysis.AnalysisFormatError, match='摘要'):
+        analysis.parse_report(json.dumps({**raw, 'summary': ''}), body)

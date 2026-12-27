@@ -41,7 +41,7 @@ def chat_payload(host, model, messages, max_tokens, temperature):
         body['max_tokens'] = max_tokens
     if host == 'api.deepseek.com' and model.startswith(('deepseek-v4', 'deepseek-flash')):
         body['thinking'] = {'type': 'disabled'}
-    if (host == 'dashscope.aliyuncs.com' or host.endswith('.maas.aliyuncs.com')) and model.startswith(('qwen3', 'qwen-plus', 'qwen-flash')):
+    if (host == 'dashscope.aliyuncs.com' or host.endswith('.maas.aliyuncs.com')) and model.startswith(('qwen3', 'qwen4-max', 'qwen-plus', 'qwen-flash')):
         body['enable_thinking'] = False
     body['temperature'] = temperature
     return body

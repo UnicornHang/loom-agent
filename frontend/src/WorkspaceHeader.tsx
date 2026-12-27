@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Dropdown } from 'antd'
 import {
-  ApartmentOutlined, AppstoreOutlined, CloudDownloadOutlined, DownOutlined, FileTextOutlined,
+  AppstoreOutlined, CloudDownloadOutlined, DownOutlined, FileTextOutlined,
   FireOutlined, FormOutlined, KeyOutlined, LogoutOutlined, ProfileOutlined, RobotOutlined,
   SettingOutlined, TeamOutlined, UserOutlined,
 } from '@ant-design/icons'
@@ -11,7 +11,6 @@ import './workspace-header.css'
 const primaryPages = [
   { key: 'hotspots', label: '热点信息大厅', short: '热点', icon: <FireOutlined /> },
   { key: 'entry', label: '工作流入口', short: '新建', icon: <FormOutlined /> },
-  { key: 'workflows', label: '工作流', short: '工作流', icon: <ApartmentOutlined /> },
   { key: 'products', label: '产品库', short: '产品', icon: <AppstoreOutlined /> },
   { key: 'contents', label: '内容创作', short: '内容', icon: <FileTextOutlined /> },
 ] as const

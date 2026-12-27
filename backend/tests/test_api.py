@@ -114,8 +114,8 @@ def test_login_permissions_and_workflow(monkeypatch):
             calls.append(args)
             return {'text': '收到', 'usage': {'prompt_tokens': 20, 'completion_tokens': 5}}
         monkeypatch.setattr(agent_configs.model_gateway, 'complete', fake_complete)
-        vid = history[0]['id']
-        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': None}, headers=admin_csrf).status_code == 409
+        previous_id = vid = history[0]['id']
+        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': None}, headers=admin_csrf).status_code == 200
         assert admin.post(f'/api/v1/agent-configs/writer/{vid}/test', headers=admin_csrf).status_code == 409
         assert not calls
         assert admin.put('/api/v1/budget', json={'daily_limit': 10, 'currency': 'CNY'}, headers=admin_csrf).status_code == 200
@@ -126,10 +126,10 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert admin.post(f'/api/v1/agent-configs/writer/{vid}/test', headers=admin_csrf).status_code == 200
         assert len(calls) == 1
         assert admin.get('/api/v1/budget/usage').json()[0]['status'] == 'settled'
-        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': None}, headers=admin_csrf).status_code == 200
+        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': previous_id}, headers=admin_csrf).status_code == 200
         assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': None}, headers=admin_csrf).status_code == 409
         assert admin.put(f'/api/v1/model-connections/{connection_id}', json={**priced, 'model_name': 'changed-model'}, headers=admin_csrf).status_code == 200
-        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': vid}, headers=admin_csrf).status_code == 409
+        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': vid}, headers=admin_csrf).status_code == 200
         assert creator.put('/api/v1/budget', json={'daily_limit': 10}, headers=creator_csrf).status_code == 403
         rotated = admin.put(f'/api/v1/model-connections/{connection_id}', json={**connection_payload, 'api_key': 'replacement-secret'}, headers=admin_csrf)
         assert rotated.status_code == 200
@@ -244,9 +244,8 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert admin.post(f'/api/v1/products/{product_id}/embedding', headers=admin_csrf).json()['cached'] is True
         assert len(embedding_calls) == 1
         assert creator.post(f'/api/v1/products/{product_id}/embedding', headers=creator_csrf).status_code == 403
-        recommendation_config = admin.post('/api/v1/agent-configs/recommender', json={'base_version': 0, 'configuration': {**config, 'budget': 1}}, headers=admin_csrf).json()
+        recommendation_config = admin.post('/api/v1/agent-configs/recommender', json={'base_version': 0, 'configuration': config}, headers=admin_csrf).json()
         recommendation_config_id = recommendation_config['id']
-        assert admin.post(f'/api/v1/agent-configs/recommender/{recommendation_config_id}/test', headers=admin_csrf).status_code == 200
         assert admin.post(f'/api/v1/agent-configs/recommender/{recommendation_config_id}/publish', json={'expected_active_id': None}, headers=admin_csrf).status_code == 200
         from app.api.v1.routes import recommendations as recommendation_routes
         monkeypatch.setattr(recommendation_routes, 'cipher', lambda: key_cipher)
@@ -261,6 +260,8 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert admin.put(f'/api/v1/model-connections/{connection_id}', json=priced, headers=admin_csrf).status_code == 200
         assert admin.post(f'/api/v1/agent-configs/writer/{vid}/test', headers=admin_csrf).status_code == 200
         run_headers = {**creator_csrf, 'Idempotency-Key': 'creation-request-1'}
+        assert creator.post(f'/api/v1/workflows/{wid}/agent-runs', json={'revision': 2}, headers=run_headers).status_code == 409
+        assert admin.post(f'/api/v1/agent-configs/writer/{vid}/publish', json={'expected_active_id': vid}, headers=admin_csrf).status_code == 200
         started = creator.post(f'/api/v1/workflows/{wid}/agent-runs', json={'revision': 2}, headers=run_headers)
         assert started.status_code == 202
         run_id = started.json()['id']
@@ -328,6 +329,28 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert storyboard.status_code == 201 and storyboard.json()['kind'] == 'storyboard'
         assert creator.post(f'/api/v1/workflows/{video_workflow}/finalize', json={'revision': 5, 'artifact_id': storyboard.json()['id']}, headers=creator_csrf).status_code == 200
         assert len(creator.get('/api/v1/contents').json()) == 3
+        edit_url = f"/api/v1/contents/{attached_artifact['id']}/versions"
+        original_units = attached_artifact['units']
+        edited = {'title': '文章修订版', 'units': [
+            {**original_units[0], 'text': '修订后保留段落配图。'}, {'id': 'added', 'text': '新增段落'}]}
+        assert creator.post(edit_url, json=edited).status_code == 403
+        assert manager.post(edit_url, json=edited, headers=manager_csrf).status_code == 403
+        invalid = {**edited, 'units': [{**edited['units'][0], 'image_asset_id': 'other'}]}
+        assert creator.post(edit_url, json=invalid, headers=creator_csrf).status_code == 422
+        assert creator.post(edit_url, json={**edited, 'title': '  '}, headers=creator_csrf).status_code == 422
+        assert creator.post(f"/api/v1/contents/{storyboard.json()['id']}/versions", json=edited, headers=creator_csrf).status_code == 404
+        response = creator.post(edit_url, json=edited, headers=creator_csrf)
+        assert response.status_code == 201, response.text
+        revised = response.json()
+        assert revised['version'] > attached_artifact['version'] and revised['status'] == 'saved'
+        assert revised['origin'] == 'manual' and revised['review_status'] == '未审核'
+        assert creator.post(edit_url, json=edited, headers=creator_csrf).status_code == 409
+        library = {r['id']: r for r in creator.get('/api/v1/contents').json()}
+        assert library[attached_artifact['id']]['units'] == original_units
+        assert library[revised['id']]['title'] == edited['title']
+        with ZipFile(BytesIO(creator.get(f"/api/v1/contents/{revised['id']}/download").content)) as archive:
+            assert '新增段落' in archive.read('content.md').decode()
+            assert f'images/{asset_id}.jpg' in archive.namelist()
         assert '运镜：缓慢推进' in creator.get(f"/api/v1/contents/{storyboard.json()['id']}/download").text
         entry_payload = {'title': '聊天入口素材', 'material': '这是从聊天入口直接提交的完整参考文章素材，已确认可以用于本次创作。', 'content_type': 'text', 'rights_confirmed': True}
         entry_headers = {**creator_csrf, 'Idempotency-Key': 'workflow-entry-test'}
@@ -342,6 +365,7 @@ def test_login_permissions_and_workflow(monkeypatch):
         assert creator.get("/api/v1/products").json() == []
         assert creator.get(image_url).status_code == 404
         assert creator.get(download_url).status_code == 403
+        assert creator.post(f"/api/v1/contents/{revised['id']}/versions", json=edited, headers=creator_csrf).status_code == 403
         assert creator.get(asset_url).status_code == 403
         assert creator.get(f'/api/v1/agent-runs/{run_id}/events').status_code == 403
         assert creator.get('/api/v1/contents').json() == []

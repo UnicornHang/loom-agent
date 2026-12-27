@@ -17,7 +17,7 @@ def reserve(db, tenant_id, connection, messages, max_tokens, task_budget):
     # UTF-8 bytes conservatively bound standard byte-based text tokenizers, plus message framing.
     input_tokens = sum(len(m['content'].encode()) + 256 for m in messages) + 1024
     amount = int((Decimal(input_tokens) * Decimal(str(options['input_price'])) + Decimal(max_tokens) * Decimal(str(options['output_price']))).to_integral_value(rounding=ROUND_CEILING))
-    if task_budget <= 0 or amount > money(task_budget): raise HTTPException(409, '单次预算未配置或不足')
+    if task_budget is not None and (task_budget <= 0 or amount > money(task_budget)): raise HTTPException(409, '单次预算未配置或不足')
     day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
     used = db.scalar(select(func.coalesce(func.sum(UsageReservation.amount_micros), 0)).where(UsageReservation.tenant_id == tenant_id, UsageReservation.day == day))
     if used + amount > policy.daily_limit_micros: raise HTTPException(409, '每日 AI 预算不足')

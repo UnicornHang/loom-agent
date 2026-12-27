@@ -66,6 +66,7 @@ class AgentConfiguration(Base):
     agent_type: Mapped[str] = mapped_column(String(40))
     version: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="draft")
+    published_fingerprint: Mapped[str | None] = mapped_column(String(64))
     configuration: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

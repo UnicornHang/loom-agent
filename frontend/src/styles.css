@@ -17,3 +17,99 @@
 /* Viewport workspace: keep navigation and header in place. */
 .shell{height:100dvh;min-height:0;overflow:hidden}.shell .main{display:flex;flex-direction:column;min-height:0;overflow:hidden}.shell .error-banner{flex:none}.shell .content{flex:1;min-height:0;width:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a4b4cc transparent}.shell .content::-webkit-scrollbar{width:8px}.shell .content::-webkit-scrollbar-track{background:transparent}.shell .content::-webkit-scrollbar-thumb{background:#a4b4cc;border-radius:8px}@media(max-width:720px){.shell .content{margin:0}}
 .hotspot-feed .ant-tabs-nav{margin-bottom:8px}.hotspot-tab-label{display:inline-flex;align-items:center;gap:8px}.hotspot-tab-count{min-width:24px;padding:1px 7px;border-radius:12px;background:#e9eeec;color:#62756f;font-size:11px;font-variant-numeric:tabular-nums;text-align:center}.hotspot-feed .ant-tabs-tab-active .hotspot-tab-count{background:#dceee5;color:#27634f}.hotspot-pagination{display:flex;justify-content:flex-end;padding:24px 0 8px}.hotspot-source-empty{padding:48px 20px;background:#fff;border:1px solid #e7ebe8;border-radius:12px}
+
+/* Keep the workspace, tab navigation and dialog chrome inside the viewport. */
+html:has(.shell), body:has(.shell) { overflow: hidden; }
+.shell .error-banner { max-height: 18dvh; overflow: auto; overflow-wrap: anywhere; }
+.shell .ant-table-wrapper .ant-table-content { overflow-x: auto; }
+.shell .content:has(> .agent-settings) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-block: clamp(12px, 3dvh, 32px) 12px;
+}
+.agent-settings { flex: 1; min-height: 0; }
+.shell .content:has(> .agent-settings) > .page-heading {
+  flex: none;
+  margin-bottom: 14px;
+}
+:is(.agent-settings, .agent-roles) > .ant-tabs-body-holder {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+:is(.agent-settings, .agent-roles) > .ant-tabs-body-holder > .ant-tabs-body,
+:is(.agent-settings, .agent-roles) > .ant-tabs-body-holder > .ant-tabs-body > .ant-tabs-content-active,
+.agent-roles { height: 100%; min-height: 0; }
+:is(.agent-settings, .agent-roles) > .ant-tabs-body-holder > .ant-tabs-body > .ant-tabs-content-active {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-inline-end: 8px;
+  padding-bottom: 16px;
+}
+.agent-settings > .ant-tabs-body-holder > .ant-tabs-body > .ant-tabs-content-active:has(> .agent-roles) {
+  overflow: hidden;
+  padding: 0;
+}
+.agent-roles > .ant-tabs-nav { max-height: 100%; }
+.agent-settings .ant-space-item { min-width: 0; max-width: 100%; }
+.agent-settings :is(.ant-select, .ant-input-number) { max-width: 100%; }
+.agent-settings textarea { max-height: 38dvh; overflow: auto; }
+@media (max-height: 680px), (max-width: 720px) {
+  .shell .content:has(> .agent-settings) > .page-heading { display: none; }
+}
+@media (max-height: 440px) {
+  .shell .content:has(> .hotspot-feed) > .page-heading { max-height: 22dvh; overflow: auto; }
+}
+
+.ant-modal-root .ant-modal-wrap .ant-modal {
+  top: 0;
+  margin-block: 12px;
+  padding-bottom: 0;
+  max-width: calc(100% - 24px);
+}
+.ant-modal-root .ant-modal-wrap:not(.ant-modal-centered) .ant-modal {
+  margin-block-start: min(8dvh, 64px);
+}
+.ant-modal-root .ant-modal .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+  min-width: 0;
+}
+.ant-modal-root .ant-modal-wrap:not(.ant-modal-centered) .ant-modal-container {
+  max-height: calc(100dvh - min(8dvh, 64px) - 12px);
+}
+.ant-modal-root .ant-modal .ant-modal-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.ant-modal-root .ant-modal :is(.ant-modal-header, .ant-modal-footer) { flex: none; }
+.ant-modal-root .ant-modal-wrap { overscroll-behavior: contain; }
+
+.agent-editor .ant-form-item { min-width: 0; margin-bottom: 16px; }
+.agent-prompt-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.agent-options { border-block: 1px solid #e8ecf3; }
+.agent-options > summary, .agent-history > summary {
+  cursor: pointer;
+  color: #506486;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.agent-options > summary { padding-block: 12px; }
+.agent-history[open] > summary, .agent-options > .ant-btn { margin-bottom: 12px; }
+.agent-options > .ant-btn { max-width: 100%; white-space: normal; height: auto; }
+@media (max-width: 720px) {
+  .agent-editor > .ant-card-body { padding: 14px; }
+}

@@ -35,7 +35,7 @@ def test_graph_produces_candidates_once_and_waits_for_human(monkeypatch):
         workflow = Workflow(hotspot_id=hotspot.id, created_by_user_id=user.id, current_step='drafting')
         model = ModelConnection(tenant_id='demo', name='test', base_url='https://example.com/v1', model_name='test', enabled=True, encrypted_key=encryption.encrypt(b'key').decode(), options={'input_price': 1, 'output_price': 2, 'currency': 'CNY'})
         db.add_all([workflow, model]); db.flush()
-        config = Configuration(primary_model_id=model.id, prompt='请创作', budget=1, max_iterations=2, max_tokens=4096,
+        config = Configuration(primary_model_id=model.id, prompt='请创作', budget=0, max_iterations=2, max_tokens=4096,
             skills=[{'name': '3C方法', 'version': '1', 'content': '3C_METHOD', 'industries': ['3C']}, {'name': '服装方法', 'version': '1', 'content': 'CLOTHING_METHOD', 'industries': ['服装']}]).model_dump()
         configuration = AgentConfiguration(tenant_id='demo', agent_type='writer', version=1, configuration=config, status='published')
         db.add(configuration); db.flush()

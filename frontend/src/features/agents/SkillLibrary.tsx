@@ -14,7 +14,7 @@ export default function SkillLibrary() {
   async function action(fn: () => Promise<unknown>) { setBusy(true); setError(''); try { await fn(); await refresh() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }
   function edit(row?: SkillVersion) { form.resetFields(); form.setFieldsValue(row ? { ...row, base_version: Math.max(...rows.filter(r => r.skill_key === row.skill_key).map(r => r.version)) } : { base_version: 0, manifest: { agents: ['writer'], industries: [], variables: [] } }); setOpen(true) }
   return <Card title="可复用 Skill 版本库" extra={<Button type="primary" onClick={() => edit()}>新建 Skill</Button>}>
-    <Alert type="info" title="发布表示方法模板可被绑定，不授予工具权限、不执行脚本。Agent 保存时锁定引用正文；正式调用前仍需测试并发布 Agent 配置。" />
+    <Alert type="info" title="发布表示方法模板可被绑定，不授予工具权限、不执行脚本。Agent 保存时锁定引用正文；正式调用前需发布 Agent 配置。" />
     {error && <Alert type="error" title={error} />}
     <Table rowKey="id" dataSource={rows} columns={[{ title: '名称', render: (_, row) => row.manifest.name }, { title: '标识', dataIndex: 'skill_key' }, { title: '版本', dataIndex: 'version' }, { title: '状态', render: (_, row) => <Tag>{row.status === 'published' ? '已发布模板' : '草稿'}</Tag> }, { title: '操作', render: (_, row) => <Space><Button disabled={busy} onClick={() => edit(row)}>基于此版编辑</Button><Button disabled={busy || row.status === 'published'} onClick={() => action(() => api.publishSkill(row.id))}>校验并发布模板</Button></Space> }]} />
     <Modal title="保存 Skill 新版本" open={open} onCancel={() => { if (!busy) setOpen(false) }} footer={null}>

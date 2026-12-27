@@ -48,7 +48,7 @@ export default function ModelConnections() {
       if (embedding) values.options.output_price = 0
       await api.saveModelConnection({ ...values, revision: editing?.revision }, editing?.id)
       setOpen(false); form.resetFields()
-      setNotice('连接已保存。请测试连接，并在 Agent 管理中测试和发布使用此连接的版本。')
+      setNotice('连接已保存。请在 Agent 管理中发布使用此连接的版本。')
       await refresh()
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
@@ -114,7 +114,7 @@ export default function ModelConnections() {
         <div className="connection-actions">
           <Form.Item name="enabled" valuePropName="checked"><Switch aria-label="启用连接" /></Form.Item>
           <span>启用连接</span>
-          <span className="connection-hint">修改连接后需重新测试关联的 Agent。</span>
+          <span className="connection-hint">修改模型或密钥后需重新发布关联的 Agent。</span>
           <Button htmlType="submit" type="primary" loading={busy}>保存连接</Button>
         </div>
       </Form>

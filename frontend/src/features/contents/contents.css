@@ -1,0 +1,10 @@
+.content-title { color: #405f9b; border: 0; background: none; padding: 0; text-align: left; line-height: 1.6; overflow-wrap: anywhere; }
+.content-title:hover { text-decoration: underline; }
+.content-reader { max-width: 760px; margin: auto; padding: 10px 8px; overflow-wrap: anywhere; }
+.content-reader h2 { font-size: clamp(21px, 3vw, 28px); line-height: 1.5; margin: 20px 0; }
+.content-reader p { white-space: pre-wrap; line-height: 2; font-size: 16px; color: #2d394c; margin: 16px 0; }
+.content-reader textarea { font-size: 16px; line-height: 1.8; }
+.content-reader .ant-image { max-width: 100%; }
+.content-meta, .content-tools { font-size: 13px; color: #64748b; margin: 8px 0 16px; }
+.content-tools { display: flex; align-items: center; gap: 6px; margin: 16px 0 6px; }
+.content-tools span:first-child { margin-right: auto; }
