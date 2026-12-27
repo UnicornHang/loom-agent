@@ -30,7 +30,7 @@ export type HotspotAnalysis = {
 export type Workflow = { id: string; hotspot_id: string; status: string; current_step: string; created_at: string }
 export type AgentEvent = { id: string; sequence: number; agent_type: string; event_type: string; title: string; summary: string; created_at: string }
 
-export type ModelConnection = { id: string; name: string; base_url: string; model_name: string; enabled: boolean; created_at: string; options: { capability?: string; input_price?: number; output_price?: number; currency?: string } }
+export type ModelConnection = { id: string; revision?: string; name: string; base_url: string; model_name: string; enabled: boolean; created_at: string; options: { capability?: string; input_price?: number; output_price?: number; currency?: string } }
 export type ModelConnectionInput = Omit<ModelConnection, 'id' | 'created_at'> & { api_key?: string }
 
 export class ApiError extends Error {
@@ -94,8 +94,10 @@ export const api = {
   finalize: (id: string, revision: number, artifact_id: string) => request(`/workflows/${id}/finalize`, { method: 'POST', body: JSON.stringify({ revision, artifact_id }) }),
   contents: () => request<Artifact[]>('/contents'),
   agentVersions: (agent: string) => request<AgentConfigVersion[]>(`/agent-configs/${agent}`),
+  agentTests: (agent: string, id: string) => request<{ id: string; created_at: string; succeeded: boolean; summary: string }[]>(`/agent-configs/${agent}/${id}/tests`),
   saveAgentConfig: (agent: string, base_version: number, configuration: AgentConfig) => request<AgentConfigVersion>(`/agent-configs/${agent}`, { method: 'POST', body: JSON.stringify({ base_version, configuration }) }),
   validateAgentConfig: (agent: string, configuration: AgentConfig) => request<{ valid: boolean; errors: string[]; preview: string }>(`/agent-configs/${agent}/validate`, { method: 'POST', body: JSON.stringify(configuration) }),
+  testModelConnection: (row: ModelConnection) => request<{ elapsed_ms: number; dimensions: number | null }>(`/model-connections/${row.id}/test`, { method: "POST", body: JSON.stringify({ revision: row.revision }) }),
   modelConnections: () => request<ModelConnection[]>('/model-connections'),
   saveModelConnection: (data: ModelConnectionInput, id?: string) => request<ModelConnection>(`/model-connections${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
   health: () => request<{ status: string; mode: string }>('/health'),

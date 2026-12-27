@@ -27,8 +27,12 @@ def reserve(db, tenant_id, connection, messages, max_tokens, task_budget):
     return row
 
 def settle(row, usage, options):
-    if isinstance(usage, dict) and all(isinstance(usage.get(k), int) and usage[k] >= 0 for k in ('prompt_tokens', 'completion_tokens')):
-        row.amount_micros = int((Decimal(usage['prompt_tokens']) * Decimal(str(options['input_price'])) + Decimal(usage['completion_tokens']) * Decimal(str(options['output_price']))).to_integral_value(rounding=ROUND_CEILING))
+    row.status = 'estimated'
+    if not isinstance(usage, dict) or not all(type(usage.get(k)) is int and 0 <= usage[k] <= 2_147_483_647
+                                               for k in ('prompt_tokens', 'completion_tokens')):
+        return
+    amount = (Decimal(usage['prompt_tokens']) * Decimal(str(options['input_price']))
+              + Decimal(usage['completion_tokens']) * Decimal(str(options.get('output_price', 0))))
+    if amount <= 2_147_483_647:
+        row.amount_micros = int(amount.to_integral_value(rounding=ROUND_CEILING))
         row.status = 'settled'
-    else:
-        row.status = 'estimated'

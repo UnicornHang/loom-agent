@@ -1,0 +1,34 @@
+.connection-editor .connection-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px 20px;
+  margin-top: 16px;
+}
+.connection-editor .ant-form-item {
+  min-width: 0;
+  margin-bottom: 0;
+}
+.connection-editor .ant-input-number { width: 100%; }
+.connection-editor .ant-form-item-extra,
+.connection-editor .connection-hint {
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 0;
+  margin: 5px 0 0;
+}
+.connection-editor .connection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid #e5e7eb;
+  padding-top: 16px;
+  margin-top: 20px;
+}
+.connection-actions .connection-hint { margin: 0; }
+.connection-actions .ant-btn { margin-left: auto; }
+@media (max-width: 620px) {
+  .connection-editor .connection-fields { grid-template-columns: 1fr; }
+  .connection-actions .connection-hint { order: 1; width: 100%; }
+}

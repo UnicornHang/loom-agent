@@ -5,6 +5,10 @@ from cryptography.fernet import Fernet
 
 
 def cipher() -> Fernet:
+    external = os.environ.get('LOOM_MODEL_KEY_FILE')
+    if external is not None:
+        # An explicitly configured secret must never silently fall back to a new key.
+        return Fernet(Path(external).read_bytes().strip())
     directory = Path(__file__).resolve().parents[2] / ".secrets"
     directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / "model.key"

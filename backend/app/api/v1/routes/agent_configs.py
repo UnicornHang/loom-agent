@@ -77,6 +77,8 @@ def check(config: Configuration, db, user):
             model = db.get(ModelConnection, model_id)
             if not model or model.tenant_id != user.tenant_id or not model.enabled:
                 errors.append('选定的模型不存在或未启用')
+            elif (model.options or {}).get('capability', 'text') != 'text':
+                errors.append('主备模型必须为文本连接')
     if config.primary_model_id and config.primary_model_id == config.fallback_model_id: errors.append('主模型和备用模型不能相同')
     return errors
 
@@ -141,19 +143,22 @@ def test_configuration(agent_type: AgentType, version_id: str, db: Session = Dep
     db.flush()
     test_id = test.id
     for connection in connections:
-        reservation = reserve(db, user.tenant_id, connection, messages, min(config.max_tokens, 128), config.budget / len(connections))
+        limit = min(config.max_tokens, 512)
+        reservation = reserve(db, user.tenant_id, connection, messages, limit, config.budget / len(connections))
         # Persist the reservation before making an external, potentially billable call.
         reservation_id = reservation.id
         db.commit()
         try:
             key = cipher().decrypt(connection.encrypted_key.encode()).decode()
-            result = model_gateway.complete(connection.base_url, key, connection.model_name, messages, min(config.max_tokens, 128), config.temperature, min(config.timeout_seconds, 30))
-        except Exception:
+            result = model_gateway.complete(connection.base_url, key, connection.model_name, messages, limit, config.temperature, min(config.timeout_seconds, 30))
+        except Exception as exc:
             reservation = db.get(type(reservation), reservation_id)
             reservation.status = 'uncertain'
-            db.get(ConfigurationTest, test_id).summary = '模型测试未完成，请检查连接、密钥和协议；额度暂保留，避免重复计费。'
+            reason = str(exc) if isinstance(exc, model_gateway.ModelCallError) else '请检查连接、密钥和协议'
+            summary = f'{connection.name} 测试失败，{reason}。预留额度暂保留。'
+            db.get(ConfigurationTest, test_id).summary = summary
             db.commit()
-            raise HTTPException(502, '模型测试失败；请检查连接、密钥和协议。预留额度暂保留。') from None
+            raise HTTPException(502, summary) from None
         reservation = db.get(type(reservation), reservation_id)
         settle(reservation, result['usage'], connection.options)
         db.commit()

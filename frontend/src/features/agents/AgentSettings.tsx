@@ -17,6 +17,13 @@ type Values = Omit<AgentConfig, 'variables'> & { variable_json: string }
 function Editor({ agent }: { agent: string }) {
   const [form] = Form.useForm<Values>()
   const [versions, setVersions] = useState<AgentConfigVersion[]>([])
+  const [tests, setTests] = useState<{ version: number; rows: Awaited<ReturnType<typeof api.agentTests>> } | null>(null)
+  async function history(version: AgentConfigVersion) {
+    setBusy(true); setError('')
+    try { setTests({ version: version.version, rows: await api.agentTests(agent, version.id) }) }
+    catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
   const [models, setModels] = useState<ModelConnection[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -49,7 +56,7 @@ function Editor({ agent }: { agent: string }) {
     try {
       if (publish) { await api.publishAgentConfig(agent, id, versions.find(v => v.status === 'published')?.id || null); setNotice(agent === 'analyst' ? '版本已发布，可在图文详情的「AI 分析」中使用。' : '版本已发布。') }
       else { const result = await api.testAgentConfig(agent, id); setNotice(result.summary) }
-      await refresh()
+      setVersions(await api.agentVersions(agent))
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return <Space orientation="vertical" style={{ width: '100%' }}>
@@ -59,8 +66,8 @@ function Editor({ agent }: { agent: string }) {
     <Card title={`独立 Agent 配置 · 最新版本 ${versions[0]?.version || 0}`}>
       <Form form={form} layout="vertical" disabled={busy || !loaded} onValuesChange={() => setResult(null)}>
         <Space wrap>
-          <Form.Item name="primary_model_id" label="主模型"><Select allowClear style={{ width: 240 }} options={models.filter(m => m.enabled).map(m => ({ value: m.id, label: `${m.name} / ${m.model_name}` }))} /></Form.Item>
-          <Form.Item name="fallback_model_id" label="备用模型"><Select allowClear style={{ width: 240 }} options={models.filter(m => m.enabled).map(m => ({ value: m.id, label: m.name }))} /></Form.Item>
+          <Form.Item name="primary_model_id" label="主模型"><Select allowClear style={{ width: 240 }} options={models.filter(m => m.enabled && (m.options.capability || 'text') === 'text').map(m => ({ value: m.id, label: `${m.name} / ${m.model_name}` }))} /></Form.Item>
+          <Form.Item name="fallback_model_id" label="备用模型"><Select allowClear style={{ width: 240 }} options={models.filter(m => m.enabled && (m.options.capability || 'text') === 'text').map(m => ({ value: m.id, label: m.name }))} /></Form.Item>
         </Space>
         <Form.Item name="prompt" label="系统提示词（变量写作 {{变量名}}）"><Input.TextArea rows={10} maxLength={50000} /></Form.Item>
         <Button onClick={() => Modal.confirm({ title: '载入内置提示词？', content: '只替换当前编辑区提示词，保存后才创建新版本；原有历史版本不变。', onOk: () => { form.setFieldValue('prompt', agentPrompts[agent]); setResult(null) } })}>载入内置提示词</Button>
@@ -84,7 +91,14 @@ function Editor({ agent }: { agent: string }) {
     </Card>
     {result && <Card title={result.valid ? '静态配置校验通过' : '配置需要完善'}>{result.errors.map(e => <Alert key={e} type="error" title={e} />)}<Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{result.preview}</Typography.Paragraph></Card>}
     <Card title="历史版本"><Select placeholder="载入历史版本编辑（另存为新版本）" style={{ width: '100%' }} value={undefined} onChange={id => { const row = versions.find(v => v.id === id); if (row) fill(row.configuration) }} options={versions.map(v => ({ value: v.id, label: `v${v.version} · ${new Date(v.created_at).toLocaleString()} · ${v.status === 'published' ? '已发布' : v.status === 'retired' ? '已替换' : '草稿'}` }))} />
+      <Modal title={`v${tests?.version} · 最近 20 次真实测试`} open={!!tests} onCancel={() => setTests(null)} footer={null}>
+        <p>记录反映测试当时的配置。更换模型、价格或密钥后，请重新测试。</p>
+        {!tests?.rows.length && <p>暂无测试记录</p>}
+        {tests?.rows.map(t => <Alert key={t.id} type={t.succeeded ? 'success' : 'warning'} style={{ marginBottom: 8 }}
+          title={new Date(t.created_at).toLocaleString()} description={t.summary} />)}
+      </Modal>
       {versions.map(v => <Space key={v.id} wrap style={{ display: 'flex', marginTop: 8 }}><Typography.Text>v{v.version} · {v.status === 'published' ? '生效版本' : '未生效'}</Typography.Text>
+        <Button disabled={busy} onClick={() => history(v)}>测试记录</Button>
         <Button disabled={busy} onClick={() => Modal.confirm({ title: `真实测试 v${v.version}？`, content: '会向所选主备模型发送提示词、Skill 与预览变量，可能产生费用。', onOk: () => versionAction(v.id, false) })}>真实文本测试</Button>
         <Button disabled={busy || v.status === 'published'} onClick={() => Modal.confirm({ title: `发布 v${v.version}？`, content: '主备连接须已通过真实测试。选择历史版本发布即回滚到该版本。', onOk: () => versionAction(v.id, true) })}>{v.status === 'retired' ? '回滚到此版本' : '发布此版本'}</Button>
       </Space>)}
