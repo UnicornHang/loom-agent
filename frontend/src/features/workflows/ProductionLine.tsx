@@ -1,13 +1,17 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Drawer } from 'antd'
 import { ArrowLeftOutlined, ArrowRightOutlined, CaretRightOutlined, CheckOutlined, CloseOutlined, HistoryOutlined, PauseOutlined } from '@ant-design/icons'
 import { drawFactory } from './factoryScene'
 import './workflow-entry.css'
 
+const EditorialTown = lazy(() => import('./EditorialTown'))
+
 export type MaterialType = 'article' | 'text' | 'video'
 
-type LineProps = {
+export type LineProps = {
+  fresh?: boolean
   type: MaterialType
+  editorial?: boolean
   busy: boolean
   progress?: { station: number; label: string; skippedProduct: boolean; phase: string; running: boolean }
   name?: string
@@ -18,7 +22,11 @@ type LineProps = {
   children: ReactNode
 }
 
-export default function ProductionLine({ type, busy, progress, name, onBack, history, source, issue, children }: LineProps) {
+export default function ProductionLine(props: LineProps) {
+  return props.editorial ? <Suspense fallback={<div role="status">正在加载创作小镇…</div>}><EditorialTown {...props} /></Suspense> : <FactoryLine {...props} />
+}
+
+function FactoryLine({ type, busy, progress, name, onBack, history, source, issue, children }: LineProps) {
   const scene = useRef<HTMLCanvasElement>(null)
   const parcel = useRef<HTMLButtonElement>(null)
   const action = useRef<HTMLButtonElement>(null)

@@ -6,7 +6,7 @@ import BudgetSettings from './BudgetSettings'
 import SkillLibrary from './SkillLibrary'
 import MCPSettings from './MCPSettings'
 import RecommendationSettings from './RecommendationSettings'
-import { agentKeys as keys } from '../../workspaceRoute'
+import { agentKeys, extraAgentKeys } from '../../workspaceRoute'
 import { profiles } from './templates'
 
 
@@ -105,7 +105,6 @@ function Editor({ agent }: { agent: string }) {
       </Space>)
   }
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    {profile.planningOnly && <Alert type="warning" showIcon title="仅供配置和测试，发布后不会自动执行。" />}
     {notice && <Alert type="success" title={notice} />}
     {error && <Alert type="error" title={error} />}
     <Card className="agent-editor" title={profile.name} extra={versions.some(v => v.status === 'published')
@@ -156,8 +155,8 @@ function Editor({ agent }: { agent: string }) {
       okText={sample.trim() ? '发送样例' : '测试连通性'} cancelText="关闭">
       <Space orientation="vertical" style={{width:'100%'}}>
         <Alert type="info" title="会调用所选主备模型并计费。仅展示模型原始回复，不写入业务工作流。请勿填写敏感信息。" />
-        <Input disabled={busy} placeholder="样例行业（可选，用于匹配 Skill）" maxLength={100} value={trialIndustry} onChange={e => setTrialIndustry(e.target.value)} />
-        <Input.TextArea disabled={busy} rows={5} maxLength={8000} placeholder="输入测试素材或 JSON，使用当前版本的业务规则试运行。留空仅测试连通性。" value={sample} onChange={e => setSample(e.target.value)} />
+        <Input disabled={busy} placeholder="样例题材或行业（用于匹配 Skill）" maxLength={100} value={trialIndustry} onChange={e => setTrialIndustry(e.target.value)} />
+        <Input.TextArea disabled={busy} rows={5} maxLength={8000} placeholder={agent === 'writer' ? '粘贴参考正文，按公众号事实改写试写一篇。留空仅测试连通性。' : agent === 'reviewer' ? '输入包含 material 和 artifact（title、units）的 JSON。留空仅测试连通性。' : '输入测试素材或 JSON，留空仅测试连通性。'} value={sample} onChange={e => setSample(e.target.value)} />
         {trialError && <Alert type="error" title={trialError} />}
         {outputs.map((o,i) => <Card key={i} size="small" title={o.model}><Typography.Paragraph copyable style={{whiteSpace:'pre-wrap'}}>{o.text}</Typography.Paragraph></Card>)}
       </Space>
@@ -165,12 +164,12 @@ function Editor({ agent }: { agent: string }) {
     <Modal width={920} centered open={!!result} title={profile.name + ' · 系统提示词预览'} footer={null} onCancel={() => setResult(null)}>
       <Space orientation="vertical" style={{width:'100%'}}>
         <Space wrap>
-          <Input placeholder="预览行业，留空仅使用通用 Skill" style={{width:280}} value={industry} onChange={e => setIndustry(e.target.value)} />
+          <Input placeholder="预览题材，如家庭争议、综合新闻" style={{width:280}} value={industry} onChange={e => setIndustry(e.target.value)} />
           {canEdit && <Select value={editing ? 'edit' : 'draft'} onChange={v => setEditing(v === 'edit')}
             options={[{value:'draft',label:'生成初稿'}, {value:'edit',label:'局部修改'}]} />}
           <Button type="primary" loading={busy} onClick={() => act(false)}>更新预览</Button>
         </Space>
-        <Typography.Text type="secondary">修改条件后点击更新预览。仅校验配置，不发送模型请求。行业只影响本次 Skill 筛选。</Typography.Text>
+        <Typography.Text type="secondary">修改条件后点击更新预览。仅校验配置，不发送模型请求。公众号初稿按事实改写预览，题材也用于匹配 Skill。</Typography.Text>
         {result?.errors.map(e => <Alert key={e} type="error" title={e} />)}
         {result?.warnings.map(e => <Alert key={e} type="warning" title={e} />)}
         {result?.valid && !result.warnings.length && <Alert type="success" title="静态校验通过，尚未验证模型响应。" />}
@@ -194,12 +193,16 @@ export default function AgentSettings({ tab, agent, onNavigate }: {
   tab: string; agent: string; onNavigate: (path: string) => void
 }) {
   const { md } = Grid.useBreakpoint()
+  const roles = (section: string, keys: string[]) => <Tabs className="agent-roles" activeKey={agent}
+    onChange={key => onNavigate('/agents/' + section + '/' + key)} tabPosition={md ? 'left' : 'top'}
+    destroyOnHidden items={keys.map(key => ({ key, label: profiles[key].name, children: <Editor agent={key} /> }))} />
   return <Tabs className="agent-settings" activeKey={tab} onChange={key => onNavigate('/agents/' + key)} destroyOnHidden items={[
-    { key: 'manage', label: 'Agent 管理', children: <Tabs className="agent-roles" activeKey={agent} onChange={key => onNavigate('/agents/manage/' + key)} tabPosition={md ? 'left' : 'top'} destroyOnHidden items={keys.map(key => ({ key, label: profiles[key].name, children: <Editor agent={key} /> }))} /> },
+    { key: 'manage', label: 'Agent 管理', children: roles('manage', agentKeys) },
     { key: 'models', label: '模型连接', children: <ModelConnections /> },
     { key: 'skills', label: 'Skill 版本库', children: <SkillLibrary /> },
-    { key: 'retrieval', label: '推荐检索', children: <RecommendationSettings /> },
     { key: 'budget', label: '预算与用量', children: <BudgetSettings /> },
     { key: 'mcp', label: 'MCP 与工具', children: <MCPSettings /> },
+    { key: 'other', label: '选品与视频', children: roles('other', extraAgentKeys) },
+    { key: 'retrieval', label: '产品检索', children: <RecommendationSettings /> },
   ]} />
 }

@@ -24,7 +24,7 @@ app = FastAPI(title="Loom Agent API", version="0.1.0", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, exc):
-    if request.url.path.startswith('/api/v1/model-connections'):
+    if request.url.path.startswith(('/api/v1/model-connections', '/api/v1/wechat-account')):
         # Never echo a rejected key or a request body in a validation response.
         return JSONResponse(status_code=422, content={'detail': [
             {'msg': e['msg'], 'loc': e['loc']} for e in exc.errors()

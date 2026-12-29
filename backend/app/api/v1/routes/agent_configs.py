@@ -89,6 +89,15 @@ def check(config: Configuration, db, user):
 def versions(agent_type: AgentType, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
     return db.scalars(history(db, user, agent_type).order_by(AgentConfiguration.version.desc())).all()
 
+def preview_prompt(agent_type, config, industry, editing=False):
+    category = industry.strip()
+    if agent_type in ('writer', 'reviewer'):
+        brief = {'category': category or '自动判断', 'mode': 'rewrite', 'angle': ''}
+        return system_prompt(agent_type, config, brief['category'], editing=editing,
+                             quick=agent_type == 'writer' and not editing, wechat=brief)
+    return system_prompt(agent_type, config, category, editing=editing and agent_type in DRAFT_AGENTS.values())
+
+
 @router.post('/{agent_type}/validate')
 def validate(agent_type: AgentType, payload: Configuration, industry: str = '', editing: bool = False,
              db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
@@ -109,8 +118,7 @@ def validate(agent_type: AgentType, payload: Configuration, industry: str = '', 
                 warnings.append(f'{model.name} 需要配置输入和输出价格')
             if policy and model.options.get('currency', 'CNY') != policy.currency:
                 warnings.append(f'{model.name} 计价币种与团队预算不一致')
-    full = system_prompt(agent_type, payload.model_dump(), industry.strip(),
-                         editing=editing and agent_type in DRAFT_AGENTS.values())
+    full = preview_prompt(agent_type, payload.model_dump(), industry, editing)
     return {'valid': not errors, 'errors': errors, 'preview': preview, 'scope': 'configuration_only',
             'system_prompt': full, 'warnings': warnings}
 
@@ -177,7 +185,10 @@ def test_configuration(agent_type: AgentType, version_id: str, payload: TestInpu
     messages = [{'role': 'system', 'content': prompt + '\n\n' + skills}, {'role': 'user', 'content': '这是配置连通性测试，请简短确认已收到，不调用工具。'}]
     sample = payload.sample.strip() if payload else ''
     if sample:
-        messages = [{'role': 'system', 'content': system_prompt(agent_type, row.configuration, payload.industry.strip())},
+        if agent_type == 'writer':
+            sample = json.dumps({'material': sample, 'category': payload.industry.strip() or '自动判断',
+                                 'angle': '', 'source_title': '', 'product': None}, ensure_ascii=False)
+        messages = [{'role': 'system', 'content': preview_prompt(agent_type, row.configuration, payload.industry)},
                     {'role': 'user', 'content': sample}]
     outputs = []
     # Each configured model must succeed independently, including the fallback.

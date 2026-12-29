@@ -74,19 +74,19 @@ export default function AnalysisPanel({ item, busy, onSelect }: Props) {
           <dl className="analysis-facts">
             <div><dt>目标读者</dt><dd>{report.audience}</dd></div>
             <div><dt>内容结构</dt><dd>{report.structure}</dd></div>
-            <div><dt>种草价值</dt><dd>{report.value}</dd></div>
+            <div><dt>选题价值</dt><dd>{report.value}</dd></div>
             <div><dt>风险与核验</dt><dd>{report.risk}</dd></div>
           </dl>
         </> : sending || running ? <div className="analysis-progress" role="status">
           <Spin size="small" />正在分析正文并整理选题，可切回图文阅读。
         </div> : data.blocked_reason ? <Alert type="info" showIcon title="AI 分析尚不可用" description={data.blocked_reason} /> :
           <div className="analysis-start">
-            <div><h3>从热点中寻找写作角度</h3><p>提炼看点、读者、结构、种草价值与风险，生成三个不同的选题。</p></div>
+            <div><h3>从热点中寻找写作角度</h3><p>提炼看点、读者、结构、选题价值与风险，生成三个不同的选题。</p></div>
             <Button type="primary" disabled={busy} onClick={confirmAnalysis}>开始 AI 分析</Button>
           </div>)}
         {data && !sending && !running && <section className="analysis-topics">
           <h3><BulbOutlined /> {report ? '智能选题' : '本地选题模板'}</h3>
-          <p>{report ? '选择一个方向创建工作流，原文与选题将分开保存。' : '以下模板根据标题套用，未调用模型。可直接选择一个方向开始创作。'}</p>
+          <p>{report ? '选择一个方向创建工作流，原文与选题将分开保存。' : '以下模板按题材提供，未调用模型。可直接选择一个方向开始创作。'}</p>
           {data.topics.map((topic, index) => <article className="topic-option" key={index}>
             <strong>{topic.format}</strong>
             <h4>{topic.title}</h4>

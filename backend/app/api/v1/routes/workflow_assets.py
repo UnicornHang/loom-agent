@@ -41,8 +41,10 @@ async def attach(workflow_id: str, artifact_id: str, unit_id: str, request: Requ
     authorized_product(db, user, workspace)
     artifact = db.get(ArtifactVersion, artifact_id)
     if not artifact or artifact.workflow_id != workflow_id or artifact.workspace_revision != workspace.revision or workspace.revision != revision or workflow.current_step not in ('drafting', 'storyboarding'): raise HTTPException(409, '请先保存并选择当前稿件')
-    if workflow.hotspot.content_type == 'text': raise HTTPException(409, '纯文字流程不包含配图步骤')
-    if not any(u['id'] == unit_id and u.get('image_description') for u in artifact.units): raise HTTPException(422, '该段落没有图片占位描述')
+    if workflow.hotspot.content_type == 'text' and not workspace.wechat:
+        raise HTTPException(409, '纯文字流程不包含配图步骤')
+    if not any(u['id'] == unit_id and (workspace.wechat or u.get('image_description')) for u in artifact.units):
+        raise HTTPException(422, '段落不存在或没有图片占位描述')
     image_id = uuid4().hex
     key = f'workflows/{user.tenant_id}/{workflow_id}/{image_id}.jpg'
     client = storage()

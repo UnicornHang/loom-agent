@@ -1,0 +1,55 @@
+.wx-brief, .wx-settings, .wx-settings fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.wx-brief { margin-block: 8px; }
+/* Keep the source in view while editing a long article. */
+.wx-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; gap: 22px; }
+.wx-entry .wx-columns { grid-template-columns: minmax(0, 3fr) minmax(330px, 2fr); }
+.wx-paper {
+  padding: clamp(16px, 2.2vw, 32px);
+  min-width: 0;
+  background: white;
+  border: 1px solid #edf4f6;
+  border-radius: 14px;
+  box-shadow: 0 6px 22px #172c4208;
+}
+.wx-paper h2 { margin: 0 0 16px; font-size: 17px; color: #078458; }
+.wx-paper > p { line-height: 1.75; color: #64748b; font-size: 14px; }
+.wx-reference { position: sticky; top: 0; max-height: calc(100dvh - 145px); overflow: auto; scrollbar-width: thin; }
+.wx-reference textarea.ant-input, .wx-reference .work-original { font-size: 15px; line-height: 1.9; }
+.wx-manuscript .line-preview h3 { font: bold 25px/1.55 'Songti SC', 'SimSun', serif; color: #172c42; }
+.wx-manuscript .line-preview p { font-size: 16px; line-height: 1.9; }
+.wx-manuscript .ant-card-body > * + * { margin-top: 8px; }
+.wx-manuscript .ant-card-head-wrapper { flex-wrap: wrap; gap: 6px; padding-block: 6px; }
+.wx-manuscript .work-save { position: sticky; bottom: 0; padding-block: 14px; background: white; border-top: 1px solid #edf4f6; z-index: 2; }
+@media (max-width: 880px) {
+  .wx-columns, .wx-entry .wx-columns { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .wx-reference { position: static; max-height: none; }
+  .wx-reference textarea.ant-input, .wx-reference .work-original { max-height: 28dvh; overflow: auto; }
+  .wx-manuscript .work-save { position: static; }
+}
+.wx-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.wx-options .ant-select { flex: 1 1 160px; min-width: 0; }
+.wx-brief small, .wx-settings small, .wx-options .ant-input-prefix { color: #64748b; font-size: 13px; line-height: 1.65; }
+.wx-options .ant-input-prefix { margin-right: 12px; }
+.wx-layout { display: grid; grid-template-columns: minmax(0, 393px) minmax(0, 1fr); gap: 24px; margin: 18px 0; }
+.wx-page, .wx-settings { max-height: 68dvh; overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; }
+.wx-page { padding: 24px 20px; border: 6px solid #edf4f6; border-radius: 12px; background: white; }
+.wx-page h2 { margin: 0; color: #172c42; font: 600 23px/1.45 "PingFang SC","Microsoft YaHei",sans-serif; }
+.wx-byline { color: #64748b; font-size: 14px; margin: 12px 0 25px; }
+.wx-byline span { color: #078458; }
+.wx-page img, .wx-cover { display: block; width: 100%; margin-bottom: 18px; }
+.wx-cover { max-height: 142px; object-fit: contain; background: #edf4f6; margin-bottom: 0; }
+.wx-settings { padding: 4px 8px 8px 0; }
+.wx-settings > *, .wx-settings fieldset > * { flex-shrink: 0; }
+.wx-settings strong { color: #172c42; font-size: 16px; }
+.wx-settings fieldset { border: 0; padding: 0; margin: 0; gap: 16px; }
+.wx-settings .ant-select { min-width: 140px; }
+@media (max-width: 720px) {
+  .wx-layout { grid-template-columns: 1fr; max-height: 65dvh; overflow-y: auto; gap: 14px; }
+  .wx-page { max-height: 40dvh; }
+  .wx-settings { max-height: none; overflow: visible; }
+}

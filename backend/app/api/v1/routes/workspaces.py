@@ -50,7 +50,7 @@ def get_workspace(workflow_id: str, db: Session = Depends(get_db), user: User = 
     if row is None: return {'content_type': workflow.hotspot.content_type, 'revision': 0, 'material': '', 'rights_confirmed': False, 'product_id': None, 'product_snapshot': None, 'step': workflow.current_step}
     authorized_product(db, user, row)
     return {'content_type': workflow.hotspot.content_type, 'revision': row.revision, 'material': row.material, 'rights_confirmed': row.rights_confirmed,
-            'topic': row.topic_snapshot,
+            'topic': row.topic_snapshot, 'wechat': row.wechat,
             'product_id': row.product_id, 'product_snapshot': row.product_snapshot, 'step': workflow.current_step}
 
 class MaterialWrite(BaseModel):
@@ -70,9 +70,9 @@ def set_material(workflow_id: str, payload: MaterialWrite, db: Session = Depends
     if workflow.status == 'saved': raise HTTPException(409, '已保存成果的工作流不能替换素材，请新建工作流')
     advance(db, row, payload.revision, material=payload.material, rights_confirmed=True, product_id=None, product_snapshot=None)
     db.execute(update(ArtifactVersion).where(ArtifactVersion.workflow_id == workflow_id).values(status='stale'))
-    workflow.current_step = 'drafting' if workflow.hotspot.content_type == 'text' else 'product_selection'
+    workflow.current_step = 'drafting' if row.wechat or workflow.hotspot.content_type == 'text' else 'product_selection'
     workflow.status = 'in_progress'
-    event(db, workflow, '参考素材已确认', '用户提交了有权使用的正文或视频文字资料；旧产品选择和下游草稿失效。')
+    event(db, workflow, '参考素材已确认', '用户已确认素材，原有草稿失效。')
     db.commit()
     return {'ok': True}
 
@@ -144,7 +144,13 @@ def save_draft(workflow_id: str, payload: DraftWrite, db: Session = Depends(get_
     advance(db, row, payload.revision)
     version = (db.scalar(select(func.max(ArtifactVersion.version)).where(ArtifactVersion.workflow_id == workflow_id)) or 0) + 1
     units = [u.model_dump() for u in payload.units]
-    for unit in units: unit['image_asset_id'] = None
+    refs = {(u['id'], u['image_asset_id']) for u in units if u['image_asset_id']}
+    if refs:
+        current = db.scalars(select(ArtifactVersion).where(
+            ArtifactVersion.workflow_id == workflow_id, ArtifactVersion.workspace_revision == payload.revision,
+            ArtifactVersion.status == 'draft'))
+        if not any(refs <= {(u['id'], u.get('image_asset_id')) for u in a.units} for a in current):
+            raise HTTPException(422, '配图必须来自当前稿件的对应段落')
     content_hash = hashlib.sha256(json.dumps({'title': payload.title, 'units': units}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     kind = 'storyboard' if workflow.current_step == 'storyboarding' else 'script' if workflow.hotspot.content_type == 'video' else 'article'
     if kind == 'storyboard' and (not all(u['shot_size'] and u['camera_movement'] and u['composition'] and u['duration_seconds'] > 0 for u in units) or not 30 <= sum(u['duration_seconds'] for u in units) <= 60):

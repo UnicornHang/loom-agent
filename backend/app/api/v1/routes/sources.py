@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import SourceConfiguration, CollectionRun, User, utcnow
 from app.security import require_roles, require_csrf
-from app.services.collection_scheduler import preflight
+from app.services.collection_scheduler import preflight, enable_sections
 from app.collectors.registry import ADAPTERS
 
 router = APIRouter(prefix='/sources', tags=['sources'])
@@ -28,14 +28,14 @@ class SourceWrite(SourceFields):
     @classmethod
     def article_source(cls, value):
         if value not in ADAPTERS:
-            raise ValueError('只支持近期热门图文榜单')
+            raise ValueError('请选择已接入的榜单或文章栏目')
         return value
 
     @field_validator('keywords')
     @classmethod
     def no_targeting(cls, value):
         if value:
-            raise ValueError('热门图文按榜单采集，无需指定关键词')
+            raise ValueError('按来源采集，无需指定关键词')
         return value
 
 
@@ -72,6 +72,13 @@ def edit(source_id: str, payload: SourceWrite, db: Session = Depends(get_db), us
         db.rollback(); raise HTTPException(409, '来源配置已变化，请刷新')
     db.commit(); db.refresh(row)
     return row
+
+@router.post('/enable-sections', dependencies=[Depends(require_csrf)])
+def subscribe_sections(db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):
+    added = enable_sections(db, user.tenant_id)
+    db.commit()
+    return {'added': added}
+
 
 @router.post('/{source_id}/run', dependencies=[Depends(require_csrf)])
 def run(source_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles('admin'))):

@@ -10,6 +10,8 @@ import AgentSettings from './features/agents/AgentSettings'
 import WorkspacePanel from './features/workflows/WorkspacePanel'
 import WorkflowEntry from './features/workflows/WorkflowEntry'
 import ContentLibrary from './features/contents/ContentLibrary'
+import { initialBrief } from './features/wechat/WritingBrief'
+import WechatSettings from './features/wechat/WechatSettings'
 import SourceSettings from './features/sources/SourceSettings'
 import AuditLog from './features/admin/AuditLog'
 import HotspotFeed from './features/hotspots/HotspotFeed'
@@ -49,7 +51,7 @@ export default function App() {
   const [showPasswordForm, setShowPasswordForm] = useState(false)
   const [passwordDraft, setPasswordDraft] = useState({ current_password: '', new_password: '' })
   const [productDraft, setProductDraft] = useState({ sku: '', name: '', category: '', description: '', group_id: '' })
-  const [hotspotDraft, setHotspotDraft] = useState({ title: '', summary: '', content_type: 'article' as Hotspot['content_type'], source_url: '', industry: '3C' })
+  const [hotspotDraft, setHotspotDraft] = useState({ title: '', summary: '', content_type: 'article' as Hotspot['content_type'], source_url: '', industry: '自动判断' })
 
   async function refreshHotspots() {
     try {
@@ -136,12 +138,18 @@ export default function App() {
   }
   async function submitHotspot(event: React.FormEvent) {
     event.preventDefault(); setBusy(true)
-    try { await api.createHotspot({ ...hotspotDraft, source_url: hotspotDraft.source_url || null }); setHotspotDraft({ title: '', summary: '', content_type: 'article', source_url: '', industry: '3C' }); setShowHotspotForm(false); await refresh() }
+    try { await api.createHotspot({ ...hotspotDraft, source_url: hotspotDraft.source_url || null }); setHotspotDraft({ title: '', summary: '', content_type: 'article', source_url: '', industry: '自动判断' }); setShowHotspotForm(false); await refresh() }
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   async function startWorkflow(hotspotId: string, topic?: TopicChoice) {
     setBusy(true)
-    try { const workflow = await api.createWorkflow(hotspotId, topic); await refresh(); openWorkflow(workflow.id) }
+    try {
+      const item = hotspots.find(h => h.id === hotspotId)
+      const wechat = item && item.content_type !== 'video' ? { ...initialBrief, category: item.category } : undefined
+      const workflow = await api.createWorkflow(hotspotId, topic, wechat)
+      await refresh()
+      openWorkflow(workflow.id)
+    }
     catch (e) {
       if (topic) throw e
       setError((e as Error).message)
@@ -154,7 +162,13 @@ export default function App() {
     go('/' + next)
   }
 
-  function openWorkflow(id: string) {
+  const [freshWorkflow, setFreshWorkflow] = useState('')
+  useEffect(() => {
+    if (!selectedWorkflow) setFreshWorkflow('')
+  }, [selectedWorkflow])
+
+  function openWorkflow(id: string, fresh = false) {
+    setFreshWorkflow(fresh ? id : '')
     go('/workflows/' + id)
   }
 
@@ -192,22 +206,23 @@ export default function App() {
       {error && <div className="error-banner"><span>{error}</span><Button onClick={() => { setError(''); void refresh() }}>重试</Button></div>}
       <div className="content">
         {page === 'hotspots' && <>
-          <PageHeading eyebrow="DISCOVERY / 01" title="热点信息大厅" intro="近期热门收录近 72 小时内发布的上榜图文，按采集时的榜单名次排列。"
+          <PageHeading eyebrow="DISCOVERY / 01" title="热点信息大厅" intro="从新闻事件或家庭争议中选题，核对原文后写成公众号文章。"
             action={<Space><Button onClick={() => void refreshHotspots()}>刷新列表</Button><Button className="primary" onClick={() => setShowHotspotForm(true)}>＋ 添加内容</Button></Space>} />
           <HotspotFeed hotspots={hotspots} busy={busy} admin={user.role === 'admin'} onRefresh={refreshHotspots}
+            onWritten={async id => { await refresh(); openWorkflow(id, true) }}
             onCreate={['admin', 'creator'].includes(user.role) ? startWorkflow : undefined} />
         </>}
-        {page === 'entry' && !selectedWorkflow && <>{['admin', 'creator'].includes(user.role) ? <WorkflowEntry onCreated={id => { void refresh().then(() => { openWorkflow(id) }) }} /> : <Alert type="info" title="当前账号没有创建工作流权限" />}</>}
+        {page === 'entry' && !selectedWorkflow && <>{['admin', 'creator'].includes(user.role) ? <WorkflowEntry onCreated={id => { void refresh().then(() => { openWorkflow(id, true) }) }} /> : <Alert type="info" title="当前账号没有创建工作流权限" />}</>}
         {selectedWorkflow && (selected ?
-          <WorkspacePanel key={selected.id} workflowId={selected.id}
+          <WorkspacePanel key={selected.id} fresh={selected.id === freshWorkflow} workflowId={selected.id}
             name={selectedHotspot?.title || '创作详情'} onBack={() => navigate('entry')}
             onChange={() => { void refresh(); void api.events(selected.id).then(setEvents) }}
             history={<Timeline items={events.map(e => ({ content: <><strong>{e.title}</strong><p>{e.summary}</p><small>{formatDate(e.created_at)}</small></> }))} />} />
           : <Alert type="info" title="正在读取创作记录，请确认该记录存在且有权访问。" />)}
         {page === 'products' && <><PageHeading eyebrow="CATALOG / 03" title="产品库" intro="这里只显示你有权查看的产品。产品资料是后续推荐与创作的事实依据。" action={['admin', 'product_manager'].includes(user.role) ? <Button className="primary" onClick={() => setShowProductForm(true)}>＋ 新建产品</Button> : undefined}/><div className="list-header"><span>可见产品</span><small>{products.length} 个 SKU</small></div><Table<Product> rowKey="id" dataSource={products} pagination={{ pageSize: 10, hideOnSinglePage: true }} columns={[{ title: '产品', dataIndex: 'name' }, { title: 'SKU', dataIndex: 'sku' }, { title: '品类', dataIndex: 'category' }, { title: '分组', render: (_, p) => user.role === 'admin' ? <Select style={{ minWidth: 140 }} value={p.group_id || undefined} placeholder="未分组" options={groups.map(g => ({ value: g.id, label: g.name }))} onChange={value => void assignProductGroup(p.id, value)}/> : groups.find(g => g.id === p.group_id)?.name || '未分组' }, { title: '状态', dataIndex: 'status' }, { title: '维护', render: (_, p) => ['admin', 'product_manager'].includes(user.role) ? <Button type="link" onClick={() => setEditingProduct(p)}>编辑资料</Button> : '只读' }, { title: '素材', render: (_, p) => <Button type="link" onClick={() => setImageProduct(p)}>产品图片</Button> }]}/></>}
         {page === 'sources' && <><PageHeading eyebrow="SOURCES / 06" title="采集来源" intro="管理热门图文榜单、定时采集与执行记录。" />{user.role === 'admin' ? <SourceSettings /> : <Alert type="info" title="采集来源由管理员维护" />}</>}
-        {page === 'contents' && <><PageHeading eyebrow="CONTENTS / 05" title="内容创作" intro="已确认保存的内容与版本记录。" /><ContentLibrary canEdit={['admin', 'creator'].includes(user.role)} /></>}
-        {page === 'agents' && <><PageHeading eyebrow="AGENTS / 04" title="Agent 配置" intro="管理模型、提示词、Skill 和执行权限。"/>{user.role === 'admin' ? <AgentSettings tab={route.tab} agent={route.agent} onNavigate={go} /> : <Alert type="info" title="Agent 全局配置由管理员维护" />}</>}
+        {page === 'contents' && <><PageHeading eyebrow="CONTENTS / 05" title="稿件库" intro="查看已保存的版本，打开文章可预览并存入公众号草稿箱。" action={user.role === 'admin' && <WechatSettings />} /><ContentLibrary canEdit={['admin', 'creator'].includes(user.role)} /></>}
+        {page === 'agents' && <><PageHeading eyebrow="AGENTS / 04" title="Agent 配置" intro="公众号写稿只需发布「文章创作」并设置模型和预算。热点分析、内容审核按需启用。"/>{user.role === 'admin' ? <AgentSettings tab={route.tab} agent={route.agent} onNavigate={go} /> : <Alert type="info" title="Agent 全局配置由管理员维护" />}</>}
         {page === 'logs' && <><PageHeading eyebrow="ACTIVITY / 05" title="运行日志" intro="查看工作流创建与 Agent 执行过程。"/>{user.role === 'admin' && <AuditLog />}<div className="list-header"><span>事件</span><small>按工作流查看</small></div><WorkflowList workflows={workflows} hotspots={hotspots} onOpen={id => { openWorkflow(id) }}/></>}
         {page === 'settings' && user.role === 'admin' && <><PageHeading eyebrow="ACCESS / 06" title="成员与授权" intro="创建成员、建立产品分组，并决定各成员可见的产品范围。"/><AdminPanel currentUserId={user.id} onGroupsChanged={() => { void refresh() }}/></>}
       </div>

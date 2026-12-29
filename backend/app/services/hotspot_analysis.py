@@ -2,6 +2,7 @@
 import json
 import re
 from app.agents.prompts import system_prompt
+from app.services.article_categories import category
 from typing import Annotated
 
 from fastapi import HTTPException
@@ -87,7 +88,7 @@ def parse_report(raw, body):
     if isinstance(value.get('report'), dict):
         value = {**value['report'], 'topics': value.get('topics', value['report'].get('topics'))}
     fields = {'category': '内容类型', 'summary': '摘要', 'hook': '核心看点', 'audience': '目标读者',
-              'structure': '内容结构', 'value': '种草价值', 'risk': '风险与核验'}
+              'structure': '内容结构', 'value': '选题价值', 'risk': '风险与核验'}
     report = {key: value.get(key) for key in fields}
     for key in fields:
         part = report[key]
@@ -109,9 +110,22 @@ def parse_report(raw, body):
         raise AnalysisFormatError(f'分析字段「{fields.get(loc[0], "引文")}」缺失、类型错误或超长') from None
 
 
-def local_topics(title):
+def article_category(item):
+    return category(item.source_kind, item.title, item.tags or [], item.source_url, item.industry)
+
+
+def local_topics(item):
     """Editorial scaffolds only. Never label these as inferred model output."""
-    subject = title.strip()[:76]
+    if article_category(item) == '家庭争议':
+        return [
+            {'format': '争点梳理', 'title': '这场家庭争执，分歧究竟出在哪里？',
+             'angle': '从一件具体的事切入，梳理各方明确说过的诉求，标出缺失信息，避免替未发声的人表态。'},
+            {'format': '边界讨论', 'title': '一家人之间，哪些责任需要先说清？',
+             'angle': '结合文中真实的时间、金钱或照料投入，讨论责任分配与个人边界，避免给家庭成员贴标签。'},
+            {'format': '选择分析', 'title': '面对同样的分歧，还能有哪些选择？',
+             'angle': '讨论不同做法的代价和适用前提，区分建议与真实结局。若存在伤害风险，优先考虑安全。'},
+        ]
+    subject = item.title.strip()[:76]
     return [
         {'format': '事件梳理', 'title': f'读懂「{subject}」的来龙去脉',
          'angle': '从已确认的事实写起，按时间顺序梳理关键节点，单列仍待核实的信息。'},
@@ -126,7 +140,7 @@ def selected_topic(item: Hotspot, choice: TopicChoice):
     if item.content_type != 'article' or not item.body or choice.source_version != article_version(item.title, item.body):
         raise HTTPException(409, '原文已变更，请重新打开详情选择方向。')
     if not choice.analysis_id:
-        return {**local_topics(item.title)[choice.index], 'origin': 'template'}
+        return {**local_topics(item)[choice.index], 'origin': 'template'}
     saved = item.analysis or {}
     if (saved.get('id') != choice.analysis_id or saved.get('source_version') != choice.source_version
             or saved.get('status') != 'ready'):
@@ -159,7 +173,7 @@ def analysis_state(db, item):
         raise HTTPException(422, '需要图文正文才能分析，请先补充有权使用的正文。')
     version = article_version(item.title, item.body)
     saved = item.analysis or {}
-    state = {'source_version': version, 'status': 'idle', 'topics': local_topics(item.title),
+    state = {'source_version': version, 'status': 'idle', 'topics': local_topics(item),
              'report': None, 'analysis_id': None, 'blocked_reason': None}
     if saved.get('source_version') == version:
         if saved['status'] == 'ready':
@@ -178,7 +192,7 @@ def analysis_state(db, item):
 
 
 def messages_for(item, config):
-    return [{'role': 'system', 'content': system_prompt('analyst', config.model_dump(), item.industry)},
+    return [{'role': 'system', 'content': system_prompt('analyst', config.model_dump(), article_category(item))},
             {'role': 'user', 'content': json.dumps({'title': item.title, 'body': item.body}, ensure_ascii=False)}]
 
 

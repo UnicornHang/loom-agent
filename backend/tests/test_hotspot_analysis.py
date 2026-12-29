@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -45,7 +46,7 @@ def configured(store, monkeypatch):
         db.flush()
         config = Configuration(primary_model_id=model.id, prompt='角色 {{role}}', variables={'role': '分析'},
                                skills=[{'name': 'test', 'version': '1', 'content': '查证依据'}], budget=1).model_dump()
-        for kind in ('analyst', 'writer'):
+        for kind in ('analyst', 'writer', 'reviewer'):
             agent = AgentConfiguration(tenant_id='demo', agent_type=kind, version=2, configuration=config,
                                        status='published')
             db.add(agent)
@@ -61,6 +62,51 @@ def configured(store, monkeypatch):
 
     monkeypatch.setattr(analysis.model_gateway, 'complete', complete)
     return calls
+
+
+def test_write_from_article_requires_consent_current_source_and_config(store, article):
+    from app.models import Workflow
+    sessions, client, csrf = store
+    key, _, version = article
+    url = f'/api/v1/hotspots/{key}/wechat'
+    headers = {**csrf, 'Idempotency-Key': 'article-draft'}
+    payload = dict(source_version=version, rights_confirmed=True, billing_confirmed=True,
+                   brief={'mode': 'rewrite', 'category': '科技数码'})
+    for field in ('rights_confirmed', 'billing_confirmed'):
+        assert client.post(url, headers=headers, json={**payload, field: False}).status_code == 422
+    assert client.post(url, headers=headers, json={**payload, 'source_version': 'f' * 64}).status_code == 409
+    assert client.post(url, headers=headers, json=payload).status_code == 409
+    with sessions() as db:
+        assert not db.scalar(select(Workflow))
+        db.get(Hotspot, key).tenant_id = 'other'
+        db.commit()
+    assert client.post(url, headers=headers, json=payload).status_code == 404
+
+
+@pytest.mark.parametrize('mode', ['rewrite', 'structure'])
+def test_write_from_article_submits_once(store, article, configured, mode):
+    sessions, client, csrf = store
+    key, _, version = article
+    with sessions() as db:
+        db.get(Hotspot, key).published_at = datetime(2025, 7, 1, 16, tzinfo=timezone.utc)
+        db.commit()
+    url = f'/api/v1/hotspots/{key}/wechat'
+    headers = {**csrf, 'Idempotency-Key': 'article-draft'}
+    brief = dict(mode=mode, category='亲子教育', angle='家长挑选耳机的注意事项')
+    payload = dict(source_version=version, rights_confirmed=True, billing_confirmed=True, brief=brief)
+    result = client.post(url, headers=headers, json=payload)
+    assert result.status_code == 202, result.text
+    workflow = result.json()
+    assert workflow['hotspot_id'] == key and workflow['current_step'] == 'drafting'
+    assert client.post(url, headers=headers, json=payload).json()['id'] == workflow['id']
+    changed = {**payload, 'brief': {**brief, 'angle': '新的方向'}}
+    assert client.post(url, headers=headers, json=changed).status_code == 409
+    with sessions() as db:
+        run, = db.scalars(select(AgentRun)).all()
+        assert run.snapshot['material'] == BODY and run.snapshot['edit_request']['wechat'] == brief
+        assert run.snapshot['source_title'] == '通勤耳机怎么选' and run.snapshot['product'] is None
+        assert run.snapshot['publication_date'] == '2025-07-02'
+        assert configured == []
 
 
 def test_local_templates_are_free_and_checked_on_workflow_creation(store, article):
@@ -276,6 +322,51 @@ def test_quick_article_to_download(store, article, configured, monkeypatch, inte
     assert client.get('/api/v1/budget/usage').json()[0]['status'] == 'settled'
 
 
+@pytest.mark.parametrize('mode,category,guide', [('rewrite', '综合新闻', '保留消息归属'), ('structure', '家庭情感', '不虚构对白')])
+def test_wechat_writing(store, article, configured, monkeypatch, mode, category, guide):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from app.agents import runtime
+
+    sessions, client, headers = store
+    brief = {'mode': mode, 'category': category, 'angle': '给每天接送孩子的家长'}
+    if mode == 'rewrite':
+        result = client.post('/api/v1/workflows', json={'hotspot_id': article[0]}, headers=headers)
+        payload = {'operation': 'quick', 'wechat': brief, 'revision': 0,
+                   'source': {'revision': 0, 'material': BODY, 'rights_confirmed': True}}
+    else:
+        entry = {'content_type': 'article', 'title': '家庭日常', 'wechat': brief, 'material': BODY, 'rights_confirmed': True}
+        result = client.post('/api/v1/workflow-entry', json=entry, headers={**headers, 'Idempotency-Key': 'wechat-entry'})
+        assert result.json()['current_step'] == 'drafting'
+        payload = {'operation': 'quick', 'wechat': brief, 'revision': 1}
+    base = '/api/v1/workflows/' + result.json()['id']
+    url = base + '/agent-runs'
+    headers = {**headers, 'Idempotency-Key': 'wechat-first'}
+    invalid = {**payload, 'wechat': {**brief, 'mode': 'invalid'}}
+    assert client.post(url, json=invalid, headers=headers).status_code == 422
+    job = client.post(url, json=payload, headers=headers)
+    assert job.status_code == 202, job.text
+    assert client.get(base + '/workspace').json()['wechat'] == brief
+    changed = {**payload, 'wechat': {**brief, 'category': '其他'}}
+    assert client.post(url, json=changed, headers=headers).status_code == 409
+    calls = []
+
+    def complete(*args):
+        calls.append(args[3])
+        return {'text': '通勤中的选择\n早晚接送时怎样兼顾环境声音和佩戴舒适度？\n可以先从自己的通勤路线想起。',
+                'usage': {'prompt_tokens': 120, 'completion_tokens': 60}}
+
+    monkeypatch.setattr(runtime, 'cipher', analysis.cipher)
+    monkeypatch.setattr(runtime.model_gateway, 'complete', complete)
+    runtime.execute(job.json()['id'], sessions, InMemorySaver())
+    assert len(calls) == 1
+    system = calls[0][0]['content']
+    assert guide in system and ('事实改写' if mode == 'rewrite' else '结构仿写') in system
+    inputs = json.loads(calls[0][1]['content'])
+    assert inputs['angle'] == brief['angle'] and inputs['material'] == BODY and inputs['product'] is None
+    assert client.get(base + '/artifacts').json()[0]['status'] == 'draft'
+    assert client.get('/api/v1/contents').json() == []
+
+
 def test_report_format_variations_keep_verbatim_evidence():
     body = '连接设备，先确认\n设备兼容性。'
     raw = {**REPORT, 'evidence': '“连接设备, 先确认设备兼容性。”',
@@ -289,3 +380,68 @@ def test_report_format_variations_keep_verbatim_evidence():
         analysis.parse_report(json.dumps({**raw, 'topics': [REPORT['topics'][0]] * 3}), body)
     with pytest.raises(analysis.AnalysisFormatError, match='摘要'):
         analysis.parse_report(json.dumps({**raw, 'summary': ''}), body)
+
+
+def test_family_topic_to_wechat_review_and_edit(store, configured, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from app.agents import runtime
+
+    sessions, client, csrf = store
+    body = '据女方自述，夫妻二人工作时间不同，最近因为接送孩子和照顾老人产生了分歧。'
+    with sessions() as db:
+        item = Hotspot(title='孩子谁来接？夫妻产生分歧', source_kind='cnwomen_home', content_type='article',
+                       tenant_id='demo', body=body, published_at=datetime(2026, 3, 1, 18, tzinfo=timezone.utc))
+        db.add(item)
+        db.commit()
+        key = item.id
+    url = '/api/v1/hotspots/' + key
+    assert client.get(url).json()['category'] == '家庭争议'
+    data = client.get(url + '/analysis').json()
+    assert data['topics'][1]['format'] == '边界讨论'
+    brief = {'mode': 'rewrite', 'category': '家庭争议', 'angle': '讨论照护分工'}
+    result = client.post('/api/v1/workflows', headers=csrf, json={'hotspot_id': key, 'wechat': brief,
+        'topic': {'index': 1, 'source_version': data['source_version']}})
+    base = '/api/v1/workflows/' + result.json()['id']
+    ws = client.get(base + '/workspace').json()
+    assert ws['wechat'] == brief and ws['topic']['angle'] == data['topics'][1]['angle']
+    assert not ws['rights_confirmed'] and not configured
+    assert client.put(base + '/material', headers=csrf, json={
+        'revision': 0, 'material': body, 'rights_confirmed': True}).is_success
+    assert client.get(base + '/workspace').json()['step'] == 'drafting'
+    calls = []
+    monkeypatch.setattr(runtime, 'cipher', analysis.cipher)
+
+    def run(key, request, *responses):
+        outputs = iter(responses)
+
+        def complete(*args):
+            calls.append((args[3][0]['content'], json.loads(args[3][1]['content'])))
+            return {'text': next(outputs), 'usage': {'prompt_tokens': 40, 'completion_tokens': 30}}
+
+        monkeypatch.setattr(runtime.model_gateway, 'complete', complete)
+        job = client.post(base + '/agent-runs', headers={**csrf, 'Idempotency-Key': key},
+                          json={'revision': client.get(base + '/workspace').json()['revision'], **request})
+        assert job.status_code == 202, job.text
+        assert job.json()['operation'] == request.get('operation', 'draft')
+        runtime.execute(job.json()['id'], sessions, InMemorySaver())
+        assert client.get(base + '/agent-runs').json()[0]['status'] == 'completed'
+        return client.get(base + '/artifacts').json()[0]
+
+    article = run('family-draft', {'operation': 'quick', 'wechat': brief},
+                  '丈夫拒绝接孩子\n据女方自述，如何安排接送和照护，让这对夫妻遇到了难题。')
+    assert len(calls) == 1 and '不煽动' in calls[0][0] and calls[0][1]['topic']['format'] == '边界讨论'
+    finding = dict(unit_id='@title', excerpt='拒绝', reason='单方说法不足以支持', suggestion='改为疑问句')
+    reviewed = run('family-review', {'operation': 'review', 'artifact_id': article['id']},
+                   json.dumps(dict(passed=False, findings=[finding])))
+    assert reviewed['findings'] == [finding] and '@title' in calls[1][0]
+    assert 'product' not in calls[1][1] and calls[1][1]['artifact']['title'] == article['title']
+    unit = {**article['units'][0], 'text': '女方说，接送孩子和照顾老人都需要时间，分工成了难题。'}
+    edited = run('family-edit', {'artifact_id': article['id'], 'unit_id': unit['id'], 'instruction': '精简'},
+                 json.dumps({'drafts': [dict(title=article['title'], style='公众号', units=[unit])]}),
+                 json.dumps({'valid': True, 'issues': []}))
+    assert edited['units'][0]['text'] == unit['text'] and edited['review_status'] == '未审核'
+    assert '800–1200' not in calls[2][0] and '局部修改' in calls[2][0]
+    assert len(calls) == 4
+    for _, inputs in calls:
+        assert inputs['category'] == '家庭争议' and inputs['material'] == body
+        assert inputs['publication_date'] == '2026-03-02'

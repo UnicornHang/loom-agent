@@ -87,3 +87,31 @@
 .hotspot-feed .card-bottom { margin-top: 8px; flex-wrap: wrap; gap: 4px; }
 .hotspot-feed .card-bottom :is(button, a) { padding: 0 4px; font-size: 13px; line-height: 32px; color: #4169a0; }
 .hotspot-feed .card-bottom :is(button, a):hover { text-decoration: underline; }
+.work-toolbar .ant-input-search { width: min(270px, 100%); }
+.work-toolbar .ant-select { min-width: 176px; }
+.article-topics {
+  display: flex; flex: none; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;
+  max-height: 108px; overflow: auto; padding: 2px;
+}
+.article-topics button, .write-actions button, .hotspot-feed .card-bottom .write-actions button {
+  border: 0; border-radius: 7px; padding: 0 10px; font-size: 13px; line-height: 30px;
+  background: #edf3fc; color: #305991; cursor: pointer; white-space: nowrap;
+}
+.article-topics button { background: #f0f3f7; color: #41526c; }
+.article-topics button span { font-size: 12px; margin-left: 3px; opacity: .8; }
+.article-topics button:hover, .write-actions button:hover, .hotspot-feed .card-bottom .write-actions button:hover {
+  background: #dce9fc; text-decoration: none;
+}
+.article-topics button[aria-pressed=true] { background: #285596; color: white; }
+.reader-buttons { flex-wrap: wrap; }
+.write-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.hotspot-feed .hotspot-card:not(:has(.work-cover)) p { -webkit-line-clamp: 5; }
+.write-reference {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(24dvh, 210px); overflow: auto;
+  background: #f6f8fc; border-radius: 8px; line-height: 1.8; padding: 12px 16px; margin-bottom: 6px;
+}
+@media (max-width: 760px), (max-height: 650px) {
+  .article-topics { flex-wrap: nowrap; margin-bottom: 6px; }
+  .work-toolbar { gap: 6px; }
+  .work-toolbar .ant-input-search { flex: 1 1 140px; }
+}

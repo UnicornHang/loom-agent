@@ -68,7 +68,7 @@ class RankedArticles(SourceAdapter):
 
     def article(self, raw, title, published, parser, markup, author, tags, metrics):
         body = parser.extract(markup)
-        if parser.has_video:
+        if parser.has_video or (parser.images and not body and not parser.depth):
             return None
         if not title.strip() or not body or parser.depth:
             raise ValueError('Incomplete article')

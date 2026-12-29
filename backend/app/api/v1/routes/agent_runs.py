@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from pydantic import BaseModel, Field, model_validator
 from typing import Literal
+from datetime import timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.db import get_db
+from app.agents.wechat import WechatBrief
 from app.models import AgentRun, RunEvent, AgentConfiguration, OutboxTask, User, ModelConnection, BudgetPolicy
 from app.security import current_user, require_csrf
 from app.api.v1.routes.workspaces import editable, authorized_product, advance, event, MaterialWrite
@@ -13,7 +15,9 @@ from app.api.v1.routes.agent_configs import require_current_connections
 router = APIRouter(tags=['agent-runs'])
 
 def read(run):
-    return {key: getattr(run, key) for key in ('id', 'workflow_id', 'configuration_id', 'workspace_revision', 'status', 'error', 'created_at')}
+    result = {key: getattr(run, key) for key in ('id', 'workflow_id', 'configuration_id', 'workspace_revision', 'status', 'error', 'created_at')}
+    result['operation'] = run.snapshot.get('edit_request', {}).get('operation', 'draft')
+    return result
 
 class Start(BaseModel):
     revision: int = Field(ge=0)
@@ -23,6 +27,7 @@ class Start(BaseModel):
     operation: Literal['draft', 'review', 'quick'] = 'draft'
 
     source: MaterialWrite | None = None
+    wechat: WechatBrief | None = None
 
     @model_validator(mode='after')
     def local_edit(self):
@@ -30,6 +35,8 @@ class Start(BaseModel):
             if self.artifact_id or self.unit_id or self.instruction or (self.source and self.source.revision != self.revision):
                 raise ValueError('直接成稿需要当前版本的参考素材')
             return self
+        if self.wechat is not None:
+            raise ValueError('公众号写作仅适用于直接成稿')
         if self.source is not None:
             raise ValueError('此操作不接受新素材')
         if self.operation == 'review':
@@ -43,6 +50,8 @@ class Start(BaseModel):
 def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_length=8, max_length=64), db: Session = Depends(get_db), user: User = Depends(current_user)):
     workflow, workspace = editable(db, workflow_id, user)
     request_data = payload.model_dump(exclude={'revision', 'source'})
+    if not payload.wechat:
+        request_data.pop('wechat')
     quick = payload.operation == 'quick'
     existing = db.scalar(select(AgentRun).where(AgentRun.workflow_id == workflow_id, AgentRun.request_key == idempotency_key))
     if existing:
@@ -50,7 +59,11 @@ def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_le
         if existing.snapshot.get('edit_request') != request_data or (payload.source and payload.source.material != existing.snapshot['material']): raise HTTPException(409, '同一幂等键不能用于不同请求')
         return read(existing)
     authorized_product(db, user, workspace)
+    if workspace.wechat and not payload.artifact_id and not payload.wechat:
+        raise HTTPException(422, '公众号初稿请指定题材和写作方式')
     if quick:
+        if payload.wechat and workspace.product_id:
+            raise HTTPException(409, '公众号改写不带产品，请重新确认素材后再试')
         if workflow.hotspot.content_type not in ('text', 'article') or workflow.current_step not in ('material_review', 'product_selection', 'drafting'):
             raise HTTPException(409, '仅未完成的文字或图文工作流可直接成稿')
         if workspace.revision != payload.revision:
@@ -60,13 +73,15 @@ def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_le
                 raise HTTPException(422, '请先确认素材使用权限')
             advance(db, workspace, payload.revision, material=payload.source.material, rights_confirmed=True)
             workflow.status = 'in_progress'
-            event(db, workflow, '参考素材已确认', '直接生成一篇纯文字稿。')
+            event(db, workflow, '参考素材已确认', '生成公众号稿件。' if payload.wechat else '直接生成一篇纯文字稿。')
         elif payload.source or not workspace.rights_confirmed:
             raise HTTPException(409, '请使用已确认的素材')
         elif workflow.current_step == 'product_selection':
             advance(db, workspace, payload.revision, product_id=None, product_snapshot=None)
         workflow.current_step = 'drafting'
-    elif workspace.revision != payload.revision or workflow.current_step not in ('drafting', 'storyboarding'): raise HTTPException(409, '请先完成素材和产品确认，并刷新当前版本')
+        if payload.wechat:
+            workspace.wechat = request_data['wechat']
+    elif workspace.revision != payload.revision or workflow.current_step not in ('drafting', 'storyboarding'): raise HTTPException(409, '请确认素材和当前创作步骤，刷新后重试')
     pending = db.scalar(select(AgentRun.id).where(AgentRun.workflow_id == workflow_id, AgentRun.status.in_(['queued', 'running'])))
     if pending: raise HTTPException(409, '已有生成任务正在执行')
     agent_type = 'screenwriter' if workflow.hotspot.content_type == 'video' else 'writer'
@@ -93,6 +108,15 @@ def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_le
                 'material': workspace.material, 'industry': workflow.hotspot.industry, 'product': workspace.product_snapshot, 'user_id': user.id, 'tenant_id': user.tenant_id, 'step': workflow.current_step, 'kind': 'storyboard' if workflow.current_step == 'storyboarding' else 'script' if workflow.hotspot.content_type == 'video' else 'article'}
     if workspace.topic_snapshot and agent_type == 'writer':
         snapshot['topic'] = workspace.topic_snapshot
+    if workspace.wechat:
+        snapshot['wechat'] = workspace.wechat
+        snapshot['industry'] = workspace.wechat['category']
+        snapshot['source_title'] = workflow.hotspot.title
+        published = workflow.hotspot.published_at
+        if published:
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            snapshot['publication_date'] = published.astimezone(timezone(timedelta(hours=8))).date().isoformat()
     if workflow.current_step == 'storyboarding':
         from app.models import ArtifactVersion
         script = db.scalar(select(ArtifactVersion).where(ArtifactVersion.workflow_id == workflow_id, ArtifactVersion.kind == 'script', ArtifactVersion.status == 'approved').order_by(ArtifactVersion.version.desc()).limit(1))
@@ -108,7 +132,7 @@ def start(workflow_id: str, payload: Start, idempotency_key: str = Header(min_le
     run = AgentRun(workflow_id=workflow_id, request_key=idempotency_key, configuration_id=configuration.id, workspace_revision=workspace.revision, snapshot=snapshot)
     db.add(run); db.flush()
     db.add(OutboxTask(run_id=run.id))
-    db.add(RunEvent(run_id=run.id, sequence=1, kind='queued', summary='任务已持久化，等待后台执行；配置、产品和素材版本已固定。'))
+    db.add(RunEvent(run_id=run.id, sequence=1, kind='queued', summary='任务已排队，已固定配置和参考素材。'))
     db.commit(); db.refresh(run)
     return read(run)
 

@@ -1,6 +1,8 @@
 from fastapi import APIRouter
 from app.api.v1.routes import recommendations
 from app.api.v1.routes import workflow_entry
+from app.api.v1.routes import wechat
+from app.api.v1.routes import wechat_account
 from app.api.v1.routes import workflow_assets
 from app.api.v1.routes import audit
 from app.api.v1.routes import mcp_servers
@@ -18,6 +20,8 @@ from app.api.v1.routes import auth, health, hotspots, product_groups, products, 
 api_router = APIRouter()
 api_router.include_router(recommendations.router)
 api_router.include_router(workflow_entry.router)
+api_router.include_router(wechat.router)
+api_router.include_router(wechat_account.router)
 api_router.include_router(workflow_assets.router)
 api_router.include_router(audit.router)
 api_router.include_router(mcp_servers.router)

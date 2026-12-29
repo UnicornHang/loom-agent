@@ -2,6 +2,7 @@ export type User = { id: string; username: string; role: 'admin' | 'product_mana
 export type ProductGroup = { id: string; name: string; created_at: string }
 export type Product = { id: string; group_id: string | null; sku: string; name: string; category: string; description: string; status: string; created_at: string }
 export type Hotspot = {
+  category: string
   recent_hot: boolean
   id: string; title: string; summary: string; content_type: 'text' | 'article' | 'video'
   source_url: string | null; source_kind: string; industry: string; created_at: string; collected_at: string | null
@@ -58,12 +59,28 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+export type WechatBrief = { category: string; mode: 'rewrite' | 'structure'; angle: string }
+export type WechatAccount = { account_id: string; account_name: string; revision: string }
+export type WechatPreview = {
+  account_id: string; account_name: string; admin: boolean; status: 'failed' | 'sending' | 'uncertain' | 'saved' | null
+  source_title: string; source_url: string | null; brief: WechatBrief | null; new_numbers: string[]; repeated_paragraphs: number[]; matching_phrases: number[]; same_title: boolean
+}
+type Delivery = {
+  account_id: string; title: string; author: string; digest: string; source_url: string
+  cover_base64: string; cover_asset_id: string; confirmed: true
+}
+
 export const api = {
+  wechatAccount: () => request<WechatAccount | null>('/wechat-account'),
+  saveWechatAccount: (data: WechatAccount & {secret?:string}) => request<WechatAccount>('/wechat-account', {method:'PUT', body:JSON.stringify(data)}),
+  disconnectWechat: (revision: string) => request('/wechat-account/' + revision, {method:'DELETE'}),
+  wechatPreview: (id: string) => request<WechatPreview>(`/contents/${id}/wechat`),
+  sendWechatDraft: (id: string, data: Delivery) => request<{status: 'saved'}>(`/contents/${id}/wechat`, {method: 'POST', body: JSON.stringify(data)}),
   recommendationSettings: () => request<{ embedding_connection_id: string | null; per_call_budget: number }>('/recommendation-settings'),
   saveRecommendationSettings: (data: { embedding_connection_id: string | null; per_call_budget: number }) => request('/recommendation-settings', { method: 'PUT', body: JSON.stringify(data) }),
   indexProduct: (id: string) => request<{ cached: boolean; dimensions?: number }>(`/products/${id}/embedding`, { method: 'POST' }),
   recommendations: (id: string, revision: number, threshold: number) => request<{ items: Recommendation[]; notice: string }>(`/workflows/${id}/recommendations`, { method: 'POST', body: JSON.stringify({ revision, threshold }) }),
-  enterWorkflow: (data: { title: string; material: string; content_type: string; source_url: string | null; industry: string; rights_confirmed: boolean }, key: string) => request<Workflow>('/workflow-entry', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify(data) }),
+  enterWorkflow: (data: { title: string; material: string; content_type: string; source_url: string | null; industry: string; rights_confirmed: boolean; wechat?: WechatBrief }, key: string) => request<Workflow>('/workflow-entry', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify(data) }),
   attachImage: (workflow: string, artifact: string, unit: string, revision: number, file: File) => request(`/workflows/${workflow}/artifacts/${artifact}/units/${encodeURIComponent(unit)}/image?revision=${revision}`, { method: 'POST', headers: { 'Content-Type': file.type, 'X-CSRF-Token': csrfToken() }, body: file }),
   cancelAgentRun: (id: string) => request(`/agent-runs/${id}/cancel`, { method: 'POST' }),
   auditEvents: () => request<{ id: string; user_id: string; action: string; object_id: string; summary: string; created_at: string }[]>('/audit-events'),
@@ -75,10 +92,11 @@ export const api = {
   publishSkill: (id: string) => request(`/skills/${id}/publish`, { method: 'POST' }),
   previewSkill: (id: string, values: Record<string, string>) => request<{ preview: string }>(`/skills/${id}/preview`, { method: 'POST', body: JSON.stringify(values) }),
   sources: () => request<SourceConfig[]>('/sources'),
+  enableSections: () => request<{added:string[]}>('/sources/enable-sections', {method:'POST'}),
   saveSource: (data: SourceInput, id?: string) => request<SourceConfig>(`/sources${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
   sourceRuns: (id: string) => request<CollectionRun[]>(`/sources/${id}/runs`),
   runSource: (id: string) => request(`/sources/${id}/run`, { method: 'POST' }),
-  startAgentRun: (id: string, revision: number, key: string, edit?: { artifact_id: string; unit_id?: string; instruction?: string; operation?: 'review' } | { operation: 'quick'; source?: { revision: number; material: string; rights_confirmed: true } }) => request<AgentRun>(`/workflows/${id}/agent-runs`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify({ revision, ...edit }) }),
+  startAgentRun: (id: string, revision: number, key: string, edit?: { artifact_id: string; unit_id?: string; instruction?: string; operation?: 'review' } | { operation: 'quick'; wechat?: WechatBrief; source?: { revision: number; material: string; rights_confirmed: true } }) => request<AgentRun>(`/workflows/${id}/agent-runs`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'Idempotency-Key': key }, body: JSON.stringify({ revision, ...edit }) }),
   agentRuns: (id: string) => request<AgentRun[]>(`/workflows/${id}/agent-runs`),
   runEvents: (id: string) => request<{ id: string; sequence: number; kind: string; summary: string; created_at: string }[]>(`/agent-runs/${id}/events`),
   budget: () => request<{ daily_limit: number; currency: string }>('/budget'),
@@ -129,7 +147,11 @@ export const api = {
   }),
   createHotspot: (data: { title: string; summary: string; content_type: Hotspot['content_type']; source_url: string | null; industry: string }) => request<Hotspot>('/hotspots', { method: 'POST', body: JSON.stringify(data) }),
   workflows: () => request<Workflow[]>('/workflows'),
-  createWorkflow: (hotspot_id: string, topic?: TopicChoice) => request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify({ hotspot_id, topic }) }),
+  createWorkflow: (hotspot_id: string, topic?: TopicChoice, wechat?: WechatBrief) => request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify({ hotspot_id, topic, wechat }) }),
+  writeArticle: (id: string, source_version: string, brief: WechatBrief, key: string) => request<Workflow>(`/hotspots/${id}/wechat`, {
+    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken(),'Idempotency-Key':key},
+    body:JSON.stringify({source_version,brief,rights_confirmed:true,billing_confirmed:true}),
+  }),
   events: (id: string) => request<AgentEvent[]>(`/workflows/${id}/events`),
 }
 
@@ -140,9 +162,9 @@ export type AgentConfig = {
   skills: { name: string; version: string; content: string; source_version_id?: string | null }[]; allowed_tools: string[];
 }
 export type AgentConfigVersion = { id: string; agent_type: string; version: number; status: string; configuration: AgentConfig; created_at: string }
-export type Workspace = { content_type: string; revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string; topic?: (Topic & { origin: 'analyst' | 'template' }) | null }
+export type Workspace = { content_type: string; revision: number; material: string; rights_confirmed: boolean; product_id: string | null; product_snapshot: { name: string; description: string } | null; step: string; topic?: (Topic & { origin: 'analyst' | 'template' }) | null; wechat?: WechatBrief | null }
 export type Artifact = { id: string; workflow_id: string; version: number; kind: string; title: string; units: { id: string; text: string; image_description: string; shot_size?: string; camera_movement?: string; composition?: string; duration_seconds?: number; image_asset_id?: string | null }[]; status: string; origin: string; content_hash: string; created_at: string; review_status?: string; findings?: { unit_id: string; excerpt: string; reason: string; suggestion: string }[] }
-export type AgentRun = { id: string; workflow_id: string; configuration_id: string; workspace_revision: number; status: string; error: string; created_at: string }
+export type AgentRun = { operation: 'draft' | 'quick' | 'review'; id: string; workflow_id: string; configuration_id: string; workspace_revision: number; status: string; error: string; created_at: string }
 export type SourceInput = { name: string; adapter: string; industry: string; keywords: string[]; interval_minutes: number; enabled: boolean; authorization_note: string; revision: number }
 export type SourceConfig = SourceInput & { id: string; next_run_at: string; can_collect: boolean }
 export type CollectionRun = { id: string; source_revision: number; trigger: string; status: string; summary: string; created_at: string; counts?: { received: number; valid: number; inserted: number; updated: number } }

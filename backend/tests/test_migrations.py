@@ -19,7 +19,10 @@ def test_existing_development_database_upgrades_without_recreating_tables(tmp_pa
                    cwd=backend, env=env, check=True, capture_output=True)
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM products WHERE id='legacy-product'").fetchone()[0] == 1
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0022_repair_artifact_revision"
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0024_wechat_accounts"
+        assert connection.execute("SELECT COUNT(*) FROM wechat_accounts").fetchone()[0] == 0
+        assert 'wechat' in {row[1] for row in connection.execute('PRAGMA table_info(workflow_workspaces)')}
+        assert connection.execute("SELECT COUNT(*) FROM wechat_drafts").fetchone()[0] == 0
         assert 'published_fingerprint' in {row[1] for row in connection.execute('PRAGMA table_info(agent_configurations)')}
         assert 'analysis' in {row[1] for row in connection.execute('PRAGMA table_info(hotspots)')}
         assert 'topic_snapshot' in {row[1] for row in connection.execute('PRAGMA table_info(workflow_workspaces)')}

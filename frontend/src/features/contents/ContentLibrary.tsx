@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, App, Button, Image, Input, Modal, Select, Space, Table, Tag } from 'antd'
 import { api, type Artifact } from '../../api'
 import './contents.css'
+import WechatDraft from '../wechat/WechatDraft'
 
 const download = (row: Artifact) => `/api/v1/contents/${row.id}/download`
 const group = (row: Artifact) => row.workflow_id + '/' + row.kind
@@ -80,6 +81,7 @@ export default function ContentLibrary({ canEdit }: { canEdit: boolean }) {
         <Button disabled={saving} onClick={() => cancel(false)}>取消编辑</Button>
         <Button type="primary" loading={saving} disabled={!dirty || !draft.title.trim() || draft.units.some(u => !u.text.trim())} onClick={save}>保存新版本</Button>
       </Space> : current && <Space wrap>
+        {canEdit && current.kind === 'article' && <WechatDraft key={current.id} article={current} />}
         <Button href={download(current)}>下载此版本</Button>
         {canEdit && current.kind === 'article' && <Button type="primary" onClick={() => open(versions[0], true)}>
           {current.id === versions[0]?.id ? '编辑文章' : '编辑最新版'}

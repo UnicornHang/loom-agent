@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag } from 'antd'
 import { api, type SourceConfig, type SourceInput, type CollectionRun } from '../../api'
-import { boards } from './boards'
+import { boards, sections } from './boards'
 
 export default function SourceSettings() {
   const [rows, setRows] = useState<SourceConfig[]>([])
@@ -29,12 +29,19 @@ export default function SourceSettings() {
     setOpen(true)
   }
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Alert type="info" showIcon title="直接读取公开热榜，保留近 72 小时发布、有正文和配图的文章，跳过视频。无需指定关键词或账号。" />
+    <Alert type="info" showIcon title="栏目采集有正文的文章，热榜仅采集近 72 小时的上榜图文。可调整频率或关闭定时执行。"
+      description="新闻栏目取近 14 天，家庭与亲子取近 90 天，情感专栏筛选近 4 年的关系类参考文章。按原始发布日期展示。" />
     {error && <Alert type="error" title={error} />}
-    <Card title="采集来源" extra={<Button type="primary" onClick={() => edit(null)}>添加来源</Button>}>
+    <Card title="采集来源" extra={<Space wrap>
+      {Object.keys(sections).some(key => !rows.some(r => r.adapter === key)) && <Button disabled={busy} onClick={() => Modal.confirm({
+        title:'补齐并启用文章栏目？', content:'只添加尚未配置的栏目，按 1–24 小时间隔采集。已有开关保持不变。不会调用写作模型。',
+        onOk:() => action(() => api.enableSections()),
+      })}>启用缺失栏目</Button>}
+      <Button type="primary" onClick={() => edit(null)}>添加来源</Button>
+    </Space>}>
       <Table rowKey="id" dataSource={rows} scroll={{ x: 800 }} columns={[
         { title: '名称', dataIndex: 'name' },
-        { title: '榜单', render: (_, row) => boards[row.adapter] || '历史来源' },
+        { title: '榜单或栏目', render: (_, row) => boards[row.adapter] || '历史来源' },
         { title: '间隔', render: (_, row) => `${row.interval_minutes} 分钟` },
         { title: '调度', render: (_, row) => <Tag>{!row.can_collect ? '已停用' : row.enabled ? '定时采集中' : '仅手动'}</Tag> },
         { title: '下次执行', render: (_, row) => row.can_collect && row.enabled ? new Date(row.next_run_at).toLocaleString() : '—' },
@@ -45,10 +52,10 @@ export default function SourceSettings() {
         </Space> },
       ]} />
     </Card>
-    {selected && <Card title={`${selected.name} · 最近执行记录`}><Table rowKey="id" dataSource={logs} columns={[{ title: '时间', render: (_, row) => new Date(row.created_at).toLocaleString() }, { title: '配置版本', dataIndex: 'source_revision' }, { title: '触发方式', render: (_, row) => row.trigger === 'scheduled' ? '定时' : '手动' }, { title: '结果', render: (_, row) => ({ queued: '排队中', running: '采集中', succeeded: '成功', empty: '空榜单', failed: '失败', stale: '配置已变化', blocked: '受阻 / 待接入' }[row.status] || row.status) }, { title: '说明', dataIndex: 'summary' }]} /></Card>}
+    {selected && <Card title={`${selected.name} · 最近执行记录`}><Table rowKey="id" dataSource={logs} columns={[{ title: '时间', render: (_, row) => new Date(row.created_at).toLocaleString() }, { title: '配置版本', dataIndex: 'source_revision' }, { title: '触发方式', render: (_, row) => row.trigger === 'scheduled' ? '定时' : '手动' }, { title: '结果', render: (_, row) => ({ queued: '排队中', running: '采集中', succeeded: '成功', empty: '暂无符合条件的文章', failed: '失败', stale: '配置已变化', blocked: '受阻 / 待接入' }[row.status] || row.status) }, { title: '说明', dataIndex: 'summary' }]} /></Card>}
     <Modal title={editing ? '编辑来源' : '添加来源'} open={open} onCancel={() => { if (!busy) setOpen(false) }} footer={null}>
       <Form form={form} layout="vertical" onFinish={values => action(async () => { await api.saveSource({ ...values, industry: '通用', keywords: [], revision: editing?.revision || 0 }, editing?.id); setOpen(false) })}>
-        <Form.Item name="adapter" label="热门榜单" rules={[{ required: true }]}>
+        <Form.Item name="adapter" label="榜单或栏目" rules={[{ required: true }]}>
           <Select options={Object.entries(boards).map(([value, label]) => ({ value, label }))} onChange={key => {
             if (!form.getFieldValue('name') || Object.values(boards).includes(form.getFieldValue('name'))) {
               form.setFieldValue('name', boards[key])

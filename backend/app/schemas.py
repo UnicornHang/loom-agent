@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.collectors.base import recent_ranked
+from app.services.article_categories import category
+from app.agents.wechat import WechatBrief
 
 
 class ProductCreate(BaseModel):
@@ -105,6 +107,11 @@ class HotspotRead(HotspotCreate):
 
     @computed_field
     @property
+    def category(self) -> str:
+        return category(self.source_kind, self.title, self.tags, self.source_url, self.industry)
+
+    @computed_field
+    @property
     def recent_hot(self) -> bool:
         return (self.content_type == 'article' and self.source_metrics.get('image_count', 0) > 0
                 and recent_ranked(self.published_at, self.source_metrics.get('rank'), datetime.now(timezone.utc)))
@@ -134,6 +141,7 @@ class TopicChoice(BaseModel):
 
 class WorkflowCreate(BaseModel):
     hotspot_id: str
+    wechat: WechatBrief | None = None
     topic: TopicChoice | None = None
 
 

@@ -69,3 +69,14 @@ def test_review_requires_consistent_conclusion_and_actionable_evidence():
                              (False, [{**finding, 'excerpt': '未出现'}])]:
         with pytest.raises(ValueError):
             parse_review(json.dumps(dict(passed=passed, findings=findings)), base)
+
+
+def test_wechat_preview_follows_editorial_contract(store):
+    _, client, headers = store
+    config = {'prompt': '公众号编辑', 'skills': [{'name': '专用', 'version': '1', 'content': '注意边界', 'industries': ['家庭争议']}]}
+    for role in ('writer', 'reviewer'):
+        response = client.post(f'/api/v1/agent-configs/{role}/validate?industry=家庭争议',
+                               json=config, headers=headers)
+        prompt = response.json()['system_prompt']
+        assert '注意边界' in prompt and '三篇' not in prompt
+        assert ('仅以 material' in prompt and '@title' in prompt) if role == 'reviewer' else '事实改写' in prompt

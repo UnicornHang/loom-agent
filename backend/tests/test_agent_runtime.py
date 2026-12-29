@@ -14,6 +14,9 @@ def test_local_rewrite_rejects_unrelated_changes():
     base = {'title': '原稿', 'units': [{'id': 'p1', 'text': '第一段', 'image_description': ''}, {'id': 'p2', 'text': '第二段', 'image_description': ''}]}
     draft = {'title': '原稿', 'style': '局部修改', 'units': [{**base['units'][0], 'text': '修改后的第一段'}, base['units'][1]]}
     assert runtime.parse_drafts(json.dumps({'drafts': [draft]}), 'article', base, 'p1')[0]['units'][1]['text'] == base['units'][1]['text']
+    base['units'][0]['image_asset_id'] = 'original'
+    draft['units'][0]['image_asset_id'] = 'untrusted'
+    assert runtime.parse_drafts(json.dumps({'drafts': [draft]}), 'article', base, 'p1')[0]['units'][0]['image_asset_id'] == 'original'
     draft['units'] = [draft['units'][0], {**base['units'][1], 'text': '不允许修改第二段'}]
     with pytest.raises(ValueError, match='非目标段落'): runtime.parse_drafts(json.dumps({'drafts': [draft]}), 'article', base, 'p1')
 

@@ -80,6 +80,25 @@ class WorkflowWorkspace(Base):
     product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"), nullable=True)
     product_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     topic_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    wechat: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class WechatAccount(Base):
+    __tablename__ = 'wechat_accounts'
+    tenant_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64))
+    account_name: Mapped[str] = mapped_column(String(80))
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    revision: Mapped[str] = mapped_column(String(32), default=new_id)
+
+
+class WechatDraft(Base):
+    __tablename__ = 'wechat_drafts'
+    artifact_id: Mapped[str] = mapped_column(ForeignKey('artifact_versions.id'), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20))
+    media_id: Mapped[str | None] = mapped_column(String(512))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class ArtifactVersion(Base):

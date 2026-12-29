@@ -10,12 +10,12 @@ import './workspace-header.css'
 
 const primaryPages = [
   { key: 'hotspots', label: '热点信息大厅', short: '热点', icon: <FireOutlined /> },
-  { key: 'entry', label: '工作流入口', short: '新建', icon: <FormOutlined /> },
-  { key: 'products', label: '产品库', short: '产品', icon: <AppstoreOutlined /> },
-  { key: 'contents', label: '内容创作', short: '内容', icon: <FileTextOutlined /> },
+  { key: 'entry', label: '公众号写稿', short: '新建', icon: <FormOutlined /> },
+  { key: 'contents', label: '稿件库', short: '稿件', icon: <FileTextOutlined /> },
 ] as const
 
 const configPages = [
+  { key: 'products', label: '产品库', icon: <AppstoreOutlined /> },
   { key: 'sources', label: '采集来源', icon: <CloudDownloadOutlined /> },
   { key: 'agents', label: 'Agent 配置', icon: <RobotOutlined /> },
   { key: 'logs', label: '运行日志', icon: <ProfileOutlined /> },

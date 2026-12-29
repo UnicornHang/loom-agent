@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag } from 'antd'
 import { api, type SkillVersion } from '../../api'
 
-const agentOptions = ['collector', 'analyst', 'recommender', 'writer', 'designer', 'screenwriter', 'storyboard', 'reviewer'].map((value, i) => ({ value, label: ['热点采集', '热点分析', '产品推荐', '文章创作', '美工', '编剧', '分镜', '审核'][i] }))
+import { agentKeys, extraAgentKeys } from '../../workspaceRoute'
+import { profiles } from './templates'
+
+const agentOptions = [...agentKeys, ...extraAgentKeys].map(value => ({ value, label: profiles[value].name }))
 export default function SkillLibrary() {
   const [rows, setRows] = useState<SkillVersion[]>([])
   const [open, setOpen] = useState(false)
@@ -24,7 +27,7 @@ export default function SkillLibrary() {
         <Form.Item name={['manifest', 'name']} label="名称" rules={[{ required: true }]}><Input maxLength={100} /></Form.Item>
         <Form.Item name={['manifest', 'description']} label="用途说明" rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
         <Form.Item name={['manifest', 'agents']} label="适用 Agent" rules={[{ required: true }]}><Select mode="multiple" options={agentOptions} /></Form.Item>
-        <Form.Item name={['manifest', 'industries']} label="适用行业（空白表示通用）"><Select mode="tags" /></Form.Item>
+        <Form.Item name={['manifest', 'industries']} label="适用题材或行业（如家庭争议，留空通用）"><Select mode="tags" /></Form.Item>
         <Form.Item name={['manifest', 'variables']} label="声明变量名"><Select mode="tags" /></Form.Item>
         <Form.Item name="content" label="SKILL.md 正文" rules={[{ required: true, whitespace: true }]}><Input.TextArea rows={10} maxLength={30000} /></Form.Item>
         <Button loading={busy} type="primary" htmlType="submit">保存新版本</Button>
